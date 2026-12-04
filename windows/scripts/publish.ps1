@@ -17,13 +17,8 @@ foreach ($file in @("$VcRuntimeDirectory/vcruntime140.dll", "$VcRuntimeDirectory
     if (!(Test-Path $file)) { throw "Missing publish dependency: $file" }
 }
 if (!(Test-Path "$MediaDirectory/FaceNow.FrameEffects.dll")) { throw 'Build the FaceNow output compositor first.' }
-foreach ($architecture in @('x64','arm64','directshow-x64')) {
-    foreach ($name in @('FaceNow.CameraControl.exe','FaceNow.CameraSource.dll')) {
-        if (!(Test-Path "$CameraBuildRoot/$architecture/$name")) { throw "Build the camera component first: $architecture/$name" }
-    }
-}
+& "$PSScriptRoot/camera-build-manifest.ps1" -CameraBuildRoot $CameraBuildRoot
 $directShowLicense = "$CameraBuildRoot/directshow-x64/LICENSE"
-if (!(Test-Path $directShowLicense -PathType Leaf)) { throw 'The DirectShow BaseClasses MIT license is missing from the camera build.' }
 $env:DOTNET_ROOT = Split-Path $DotNet
 $version = ([xml](Get-Content "$repo/Directory.Build.props" -Raw)).Project.PropertyGroup.Version
 $productId = if ($Edition -eq 'Overseas') { 'FaceNowOverseas' } else { 'FaceNow' }
@@ -57,6 +52,7 @@ foreach ($architecture in @('x64','arm64','directshow-x64')) {
     New-Item -ItemType Directory -Force $destination | Out-Null
     Copy-Item "$CameraBuildRoot/$architecture/FaceNow.CameraControl.exe","$CameraBuildRoot/$architecture/FaceNow.CameraSource.dll" $destination
 }
+& "$PSScriptRoot/camera-build-manifest.ps1" -CameraBuildRoot $CameraBuildRoot -PayloadCameraDirectory (Join-Path $publish 'Camera')
 Copy-Item "$VcRuntimeDirectory/*.dll" $publish -Force
 & "$PSScriptRoot/check-sdk-abi.ps1" -Payload $publish -DotNet $DotNet
 Copy-Item "$repo/THIRD_PARTY.md" $publish

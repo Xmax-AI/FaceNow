@@ -239,17 +239,11 @@ final class GenerationWorkspaceView: Canvas {
             setBeautyVisible(false, animated: false)
         }
         let localTrack = generationRepo.localStream?.videoTrack
-        let contentMode: VideoContentMode = if let format = localTrack?.videoFormat,
-            CGFloat(format.height) == CGFloat(format.width) * Self.previewHeightRatio
-        {
-            .fill
-        } else {
-            .fit
-        }
+        let remoteTrack = generationRepo.remoteStream?.videoTrack
         // The preview is bound even while the landing page is visible, as required by SDK readiness.
         localPanel.update(
             track: localTrack,
-            contentMode: contentMode,
+            contentMode: previewContentMode(for: localTrack?.videoFormat),
             message: "",
             statistics: statistics.localStatisticsPanels,
             visible: generationRepo.statisticsVisible
@@ -260,8 +254,8 @@ final class GenerationWorkspaceView: Canvas {
             : [.connected, .generating].contains(generationRepo.state.connectionState)
                 ? GenerationStrings.controlsGenerating : GenerationStrings.controlsWaitingForConnection
         resultPanel.update(
-            track: generationRepo.remoteStream?.videoTrack,
-            contentMode: contentMode,
+            track: remoteTrack,
+            contentMode: previewContentMode(for: remoteTrack?.videoFormat),
             message: placeholder,
             statistics: statistics.remoteStatisticsPanels,
             visible: generationRepo.statisticsVisible
@@ -318,6 +312,14 @@ final class GenerationWorkspaceView: Canvas {
         guard generationRepo.sessionActive, !generationRepo.isClosing, window != nil else { return }
         generationRepo.setBeautyEnabled(!generationRepo.beautyEnabled)
         setBeautyVisible(generationRepo.beautyEnabled)
+    }
+
+    /// Keeps non-16:9 tracks fully visible inside the fixed landscape preview.
+    private func previewContentMode(
+        for format: RealtimeVideoFormat?
+    ) -> VideoContentMode {
+        guard let format else { return .fit }
+        return VideoFormat.isLandscape16By9(width: format.width, height: format.height) ? .fill : .fit
     }
 
     /// Fades the overlay using shared control timing and cancels stale delayed dismissals.

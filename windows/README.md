@@ -92,3 +92,7 @@ script prepares Microsoft's WebView2 bootstrapper for machines that need it.
 Use a fresh local `BuildRoot`. The final regional packages and checksums are
 written under `.build/releases`. All Windows SDK dependencies come from the
 locked public release packages; a local XmaxSDK source checkout is not required.
+
+Native camera builds record a source and binary checksum manifest. Rebuild the
+camera components from this checkout before running or packaging FaceNow when
+the native source changes; the scripts reject stale or mismatched components.

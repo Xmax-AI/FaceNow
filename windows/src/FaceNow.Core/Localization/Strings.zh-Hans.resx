@@ -4742,4 +4742,23 @@ Generation is disabled</comment>
     <value>服务返回了异常响应（HTTP {0}），请重试。</value>
     <comment>The service returned an invalid response (HTTP {0}). Please try again.</comment>
   </data>
+  <data name="Text_81837D4E53E2020D" xml:space="preserve">
+    <value>生成模型</value>
+  </data>
+  <data xml:space="preserve" name="Text_A7A3472A1434036E">
+    <value>应用设备名称</value>
+    <comment>Apply Device Name</comment>
+  </data>
+  <data xml:space="preserve" name="Text_68F39CF9B984FFBF">
+    <value>将 Windows 设备名称设为「{0}」。Windows 会请求管理员授权。</value>
+    <comment>Apply the Windows device name “{0}”. Windows will ask for administrator permission.</comment>
+  </data>
+  <data xml:space="preserve" name="Text_03AF30579CF2D3C3">
+    <value>无法重命名麦克风。你可以在声音设置中修改设备名称。</value>
+    <comment>Could not rename the microphone. You can rename it in Sound Settings.</comment>
+  </data>
+  <data xml:space="preserve" name="Text_7A9C6191EF49FB06">
+    <value>VB-CABLE 不可用。</value>
+    <comment>VB-CABLE is not available.</comment>
+  </data>
 </root>

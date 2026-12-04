@@ -7,7 +7,10 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using FaceNow.Core.Localization;
+using FaceNow.Core.Product;
 using FaceNow.Core.VirtualCamera;
+using FaceNow.Windows.VirtualMicrophone;
 
 namespace FaceNow.Windows.VirtualCamera;
 
@@ -46,7 +49,7 @@ public sealed class WindowsVirtualCamera : IVirtualCameraOutput
         string name
     ) => directShow
         ? id.Contains("{F11E1479-1712-44C0-BCB1-804D186D7947}", StringComparison.OrdinalIgnoreCase) ||
-            name.Equals("FaceNow 虚拟摄像头", StringComparison.Ordinal)
+            name is "FaceNow 虚拟摄像头" or "FaceNow Virtual Camera"
         : symbolicLink.Length > 0 && string.Equals(id, symbolicLink, StringComparison.OrdinalIgnoreCase);
 
     public bool CanInstall => !disposed && !IsBusy && Volatile.Read(ref publisher) is null && supported && File.Exists(helper) && File.Exists(source);
@@ -151,16 +154,7 @@ public sealed class WindowsVirtualCamera : IVirtualCameraOutput
         try
         {
             // Elevation is limited to installing the fixed, architecture-matched component.
-            using var installer = Process.Start(new ProcessStartInfo(helper, "--install")
-            {
-                UseShellExecute = true,
-                Verb = "runas",
-                WindowStyle = ProcessWindowStyle.Hidden,
-                WorkingDirectory = Path.GetDirectoryName(helper)!
-            })
-                ?? throw new InvalidOperationException("Could not start the camera installer.");
-            await installer.WaitForExitAsync();
-            if (installer.ExitCode != 0)
+            if (await RunElevatedAsync("--install") != 0)
                 throw new InvalidOperationException("Camera component installation failed. No device was enabled.");
             // Media Foundation registers for the signed-in user. DirectShow verifies its machine-wide registration.
             await RunAsync("--enable");
@@ -239,23 +233,59 @@ public sealed class WindowsVirtualCamera : IVirtualCameraOutput
         }
     }
 
-    private async Task<string> RunAsync(
+    internal async Task ApplyMicrophoneNameAsync()
+    {
+        string endpoint = VbCablePlayback.GetOutputEndpointId()
+            ?? throw new InvalidOperationException(AppText.Get("VB-CABLE is not available."));
+        if (await RunElevatedAsync("--name-microphone", endpoint) != 0)
+            throw new InvalidOperationException(AppText.Get("Could not rename the microphone. You can rename it in Sound Settings."));
+    }
+
+    private ProcessStartInfo HelperStartInfo(
         string command,
-        string? argument = null
+        string? argument,
+        bool elevated
     )
     {
         var start = new ProcessStartInfo(helper)
         {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
+            UseShellExecute = elevated,
+            CreateNoWindow = !elevated,
+            RedirectStandardOutput = !elevated,
+            RedirectStandardError = !elevated,
             WorkingDirectory = Path.GetDirectoryName(helper)!
         };
         start.ArgumentList.Add(command);
         if (argument is not null)
             start.ArgumentList.Add(argument);
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start the native camera helper.");
+        if (ProductProfile.Current.IsOverseas)
+            start.ArgumentList.Add("--overseas");
+        if (elevated)
+        {
+            start.Verb = "runas";
+            start.WindowStyle = ProcessWindowStyle.Hidden;
+        }
+        return start;
+    }
+
+    private async Task<int> RunElevatedAsync(
+        string command,
+        string? argument = null
+    )
+    {
+        using var process = Process.Start(HelperStartInfo(command, argument, elevated: true))
+            ?? throw new InvalidOperationException("Could not start the native device helper.");
+        await process.WaitForExitAsync();
+        return process.ExitCode;
+    }
+
+    private async Task<string> RunAsync(
+        string command,
+        string? argument = null
+    )
+    {
+        using var process = Process.Start(HelperStartInfo(command, argument, elevated: false))
+            ?? throw new InvalidOperationException("Could not start the native camera helper.");
         Task<string> output = process.StandardOutput.ReadToEndAsync(), error = process.StandardError.ReadToEndAsync();
         try
         {

@@ -4,6 +4,7 @@
 //
 
 using FaceNow.Windows.Studio.ViewModels;
+using FaceNow.App.Controls;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
@@ -16,7 +17,7 @@ public sealed partial class MainWindow
     {
         Check(Model.IsPreview && Model.Session is null, "Preset verification requires isolated UI preview.");
         await Model.StartLandingAsync();
-        await Task.Delay(500);
+        await UntilAsync(() => !PageEntry.IsRevealing(workspace));
         root.UpdateLayout();
         Check(
             tabs.Keys.SequenceEqual(new[] { "charx", "clothx", "vibex", "dimx", "free" }),
@@ -50,7 +51,11 @@ public sealed partial class MainWindow
             Check(Math.Abs(sessionControls.TransformToVisual(root).TransformPoint(default).Y - toolbarTop) < 1 &&
                 Math.Abs(videoRow.TransformToVisual(root).TransformPoint(default).Y - videoTop) < 1 &&
                 Math.Abs(referenceArea.ActualHeight - listHeight) < 1,
-                $"Switching to {mode} moved the session layout or resized the reference list.");
+                $"Switching to {mode} moved the session layout or resized the reference list: " +
+                $"toolbar={sessionControls.TransformToVisual(root).TransformPoint(default).Y}/{toolbarTop}, " +
+                $"video={videoRow.TransformToVisual(root).TransformPoint(default).Y}/{videoTop}, " +
+                $"list={referenceArea.ActualHeight}/{listHeight}, scroll={scroller.VerticalOffset}, " +
+                $"viewport={scroller.ViewportHeight}, page={page.Height}.");
             foreach (var item in items.Where(item => item.IsPromptOnly))
             {
                 await ClickReferenceAsync(item);

@@ -108,18 +108,34 @@ final class VirtualCameraWatermarkTests: XCTestCase {
         XCTAssertEqual(luma(try clean.testPattern(at: 0.5)), luma(try marked.testPattern(at: 0.5)))
     }
 
-    func testPortraitVideoFitsTheLandscapeOutputWithoutStretching() throws {
-        let portrait = VideoFormat(width: 360, height: 640, frameRate: 30, pixelFormat: kCVPixelFormatType_32BGRA)
-        let input = try VideoFrameRenderer(format: portrait).testPattern(at: 0)
-        let renderer = try VideoFrameRenderer(format: format)
-        let output = luma(try renderer.normalize(input, preservesAspectRatio: true))
+    func testLandscape16By9FillsTheOutputWithoutLetterboxing() throws {
+        let outputRenderer = try VideoFrameRenderer(format: format)
         let black = [UInt8](repeating: 16, count: format.width * format.height)
-        let left = CGRect(x: 0, y: 0, width: 210, height: 360)
-        let right = CGRect(x: 430, y: 0, width: 210, height: 360)
-        let center = CGRect(x: 220, y: 0, width: 200, height: 360)
-        XCTAssertEqual(changedPixels(black, output, region: left), 0)
-        XCTAssertEqual(changedPixels(black, output, region: right), 0)
-        XCTAssertGreaterThan(changedPixels(black, output, region: center), 60_000)
+        for (width, height) in [(1920, 1080), (1280, 704), (1200, 660)] {
+            let source = VideoFormat(width: width, height: height, frameRate: 30, pixelFormat: kCVPixelFormatType_32BGRA)
+            let input = try VideoFrameRenderer(format: source).testPattern(at: 0)
+            let output = luma(try outputRenderer.normalize(input, preservesAspectRatio: true))
+            let top = CGRect(x: 0, y: 0, width: format.width, height: 2)
+            let bottom = CGRect(x: 0, y: format.height - 2, width: format.width, height: 2)
+            XCTAssertGreaterThan(changedPixels(black, output, region: top), format.width)
+            XCTAssertGreaterThan(changedPixels(black, output, region: bottom), format.width)
+        }
+    }
+
+    func testNon16By9VideoFitsTheLandscapeOutput() throws {
+        let outputRenderer = try VideoFrameRenderer(format: format)
+        let black = [UInt8](repeating: 16, count: format.width * format.height)
+        let left = CGRect(x: 0, y: 0, width: 2, height: format.height)
+        let right = CGRect(x: format.width - 2, y: 0, width: 2, height: format.height)
+        let center = CGRect(x: 260, y: 0, width: 120, height: format.height)
+        for (width, height) in [(1024, 768), (960, 960), (360, 640), (704, 1280)] {
+            let source = VideoFormat(width: width, height: height, frameRate: 30, pixelFormat: kCVPixelFormatType_32BGRA)
+            let input = try VideoFrameRenderer(format: source).testPattern(at: 0)
+            let output = luma(try outputRenderer.normalize(input, preservesAspectRatio: true))
+            XCTAssertEqual(changedPixels(black, output, region: left), 0, "\(width)×\(height)")
+            XCTAssertEqual(changedPixels(black, output, region: right), 0, "\(width)×\(height)")
+            XCTAssertGreaterThan(changedPixels(black, output, region: center), 40_000)
+        }
     }
 
     func testSubtitleChangesAndClearsOnTheSameSourceFrame() throws {

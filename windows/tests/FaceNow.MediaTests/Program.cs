@@ -8,8 +8,10 @@ using FaceNow.Core.Product;
 using FaceNow.Core.Localization;
 using FaceNow.Windows.Media;
 using FaceNow.Windows.VirtualCamera;
+using FaceNow.Windows.VirtualMicrophone;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using NAudio.Wave;
 using Xmax.SDK;
 
 int passed = 0;
@@ -67,6 +69,130 @@ var played = await reading;
 Check(played?.Packet == scheduledAudio && Stopwatch.GetTimestamp() >= due, "Reset reschedules pending audio and wakes its worker");
 delayedAudio.Complete();
 
+static byte[] EncodeSamples(short[] samples) => MemoryMarshal.AsBytes(samples.AsSpan()).ToArray();
+
+Check(StreamingMicrophoneConverter.PacketByteCount(44100, 2, 441) == 1764,
+    "The remote audio reader accepts 44.1 kHz stereo PCM16 packets");
+var passthrough = new StreamingMicrophoneConverter(48000, 1);
+var unchanged = EncodeSamples([1234, -2345, 3456]);
+var (same, _) = passthrough.Convert(new(unchanged), 48000, 1, false);
+Check(ReferenceEquals(unchanged, same.Array) && same.AsSpan().SequenceEqual(unchanged),
+    "Unchanged microphone formats pass through as PCM16");
+var stereoToMono = new StreamingMicrophoneConverter(48000, 1);
+var opposing = EncodeSamples([16000, -16000, 4000, 8000]);
+var (mono, _) = stereoToMono.Convert(new(opposing), 48000, 2, false);
+Check(MemoryMarshal.Cast<byte, short>(mono.AsSpan()).SequenceEqual(new short[] { 0, 6000 }),
+    "Stereo is downmixed when the Windows endpoint is mono");
+
+var signal = EncodeSamples(Enumerable.Range(0, 4000)
+    .Select(i => (short)(Math.Sin(i * .13) * 11000)).ToArray());
+var combined = new StreamingMicrophoneConverter(48000, 2);
+var expected = combined.Convert(new(signal), 44100, 1, false).Pcm.AsSpan().ToArray();
+var packetized = new StreamingMicrophoneConverter(48000, 2);
+using var joined = new MemoryStream();
+int inputOffset = 0;
+foreach (int frames in new[] { 21, 780, 2, 1197, 2000 })
+{
+    int bytes = frames * sizeof(short);
+    var (output, _) = packetized.Convert(new(signal, inputOffset, bytes), 44100, 1, false);
+    joined.Write(output.AsSpan());
+    inputOffset += bytes;
+}
+var expectedSamples = MemoryMarshal.Cast<byte, short>(expected.AsSpan());
+var actualSamples = MemoryMarshal.Cast<byte, short>(joined.ToArray().AsSpan());
+bool joinedCorrectly = actualSamples.Length == expectedSamples.Length && actualSamples.Length > 0;
+for (int i = 0; joinedCorrectly && i < actualSamples.Length; i++)
+    joinedCorrectly = Math.Abs(actualSamples[i] - expectedSamples[i]) <= 1 &&
+        ((i & 1) == 0 || actualSamples[i] == actualSamples[i - 1]);
+Check(joinedCorrectly, "Irregular packets preserve resampling phase and duplicate mono into both output channels");
+
+var downsampler = new StreamingMicrophoneConverter(44100, 1);
+var downsamplePacket = EncodeSamples(Enumerable.Repeat((short)12000, 479).ToArray());
+int total = 0;
+for (int i = 0; i < 100; i++)
+    total += downsampler.Convert(new(downsamplePacket), 48000, 1, false).Pcm.Count / sizeof(short);
+int expectedCount = (int)(100L * 479 * 44100 / 48000);
+Check(total >= expectedCount - 64 && total <= expectedCount + 1,
+    "A continuous 48 kHz stream stays on the 44.1 kHz sample clock");
+var silence = new byte[downsamplePacket.Length];
+var (afterGap, gapReset) = downsampler.Convert(new(silence), 48000, 1, true);
+Check(gapReset && afterGap.Count > 0 && !afterGap.AsSpan().ContainsAnyExcept((byte)0),
+    "A stream gap flushes old resampler history");
+var (afterChange, formatReset) = downsampler.Convert(new(silence), 32000, 1, false);
+var fresh = new StreamingMicrophoneConverter(44100, 1);
+Check(formatReset && afterChange.AsSpan().SequenceEqual(fresh.Convert(new(silence), 32000, 1, false).Pcm.AsSpan()),
+    "An input sample rate change starts a fresh conversion");
+
+async Task VerifyMicrophonePlayout()
+{
+    var clock = new PlayoutTestClock();
+    var format = new WaveFormat(1000, 16, 1); // One sample per millisecond for these timing checks.
+    byte[] constant(int frames, short value) => EncodeSamples(Enumerable.Repeat(value, frames).ToArray());
+    short[] read(MicrophonePlayoutBuffer buffer, int frames)
+    {
+        byte[] result = new byte[frames * sizeof(short)];
+        buffer.Read(result, 0, result.Length);
+        return MemoryMarshal.Cast<byte, short>(result.AsSpan()).ToArray();
+    }
+
+    var readyAudio = new MeetingOutputQueue<TestPacket>(new(0), audio: true);
+    using var playoutTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+    using var early = new TestPacket();
+    long start = Stopwatch.GetTimestamp() + MeetingOutputTiming.Ticks(80);
+    Check(readyAudio.TryWrite(early, start, 0, false) &&
+        (await readyAudio.ReadAsync(playoutTimeout.Token, 100))?.Presentation == start,
+        "Audio enters the playback buffer early while retaining its scheduled presentation time");
+    readyAudio.Complete();
+
+    var continuous = new MicrophonePlayoutBuffer(format, clock);
+    continuous.Write(new(constant(10, 8000)), 100, false, false);
+    var initialSilence = read(continuous, 29);
+    clock.Timestamp = 29;
+    continuous.Write(new(constant(10, 12000)), 110, false, false);
+    var moreSilence = read(continuous, 12);
+    clock.Timestamp = 41;
+    continuous.Write(new(constant(10, 6000)), 120, false, false);
+    var uninterrupted = initialSilence.Concat(moreSilence).Concat(read(continuous, 89)).ToArray();
+    clock = new PlayoutTestClock();
+    Check(uninterrupted[..100].All(sample => sample == 0) &&
+        uninterrupted[109] == 8000 && uninterrupted[110] == 12000 &&
+        uninterrupted[119] == 12000 && uninterrupted[120] == 6000 && continuous.Diagnostics.Seams == 0,
+        "Unbroken PCM stays contiguous at full gain despite uneven callback arrivals");
+
+    var seam = new MicrophonePlayoutBuffer(format, clock);
+    seam.Write(new(constant(10, 8000)), 0, false, false);
+    seam.Write(new(constant(10, 12000)), 18, false, true);
+    var smoothed = read(seam, 20);
+    Check(smoothed[7] == 8000 && smoothed[8] == 8000 && smoothed[9] == 0 &&
+        smoothed[10] == 0 && smoothed[11] == 12000 && seam.Diagnostics.Seams == 1,
+        "An SDK gap fades the seam without clearing valid queued audio");
+
+    var restart = new MicrophonePlayoutBuffer(format, clock);
+    restart.Write(new(constant(10, 8000)), 0, false, false);
+    var drained = read(restart, 30);
+    restart.Write(new(constant(10, 12000)), 10, false, false);
+    var recovered = read(restart, 110);
+    Check(drained[8] == 8000 && drained[9] == 0 &&
+        recovered[..101].All(sample => sample == 0) && recovered[101] == 12000 &&
+        restart.Diagnostics.Rebuffered == 1, "An underrun gets a new pre-roll and fades back in");
+
+    var reset = new MicrophonePlayoutBuffer(format, clock);
+    reset.Write(new(constant(10, 8000)), 80, false, false);
+    reset.Write(new(constant(10, 12000)), 100, true, true);
+    var rebased = read(reset, 110);
+    Check(rebased[..101].All(sample => sample == 0) && rebased[101] == 12000,
+        "A new playback timeline discards samples queued for the old offset or stream");
+
+    var overfull = new MicrophonePlayoutBuffer(format, clock);
+    overfull.Write(new(constant(100, 8000)), 100, false, false);
+    overfull.Write(new(constant(100, 8000)), 200, false, false);
+    bool accepted = overfull.Write(new(constant(10, 12000)), 300, false, false);
+    var retainedAudio = read(overfull, 250);
+    Check(!accepted && retainedAudio[150] == 8000 && retainedAudio[249] == 8000 && overfull.Diagnostics.Dropped == 1,
+        "A full playout buffer rejects the incoming packet without skipping already scheduled audio");
+}
+await VerifyMicrophonePlayout();
+
 if (args.Length > 0)
 {
     if (args.Length > 1) Check(ProductProfile.Current.Edition.ToString() == args[1], "Compiled edition matches requested artifact");
@@ -101,7 +227,9 @@ if (args.Length > 0)
         raw.Pixels.Span.Fill(80);
         using var canvas = new FrameCompositor(180, 320).Compose(raw);
         var row = canvas.Pixels.Span.Slice(canvas.Height / 2 * canvas.Stride, canvas.Stride);
-        Check(row[0] == 80 && row[^4] == 80, "A differently shaped result fills the portrait canvas without bars");
+        var bottom = canvas.Pixels.Span[^canvas.Stride..];
+        Check(row[0] == 80 && row[^4] == 80 && bottom[canvas.Width / 2 * 4] == 0,
+            "A landscape result fits the portrait canvas with letterboxing");
     }
     string settingsPath = Path.Combine(Path.GetTempPath(), "FaceNow-effects-" + Guid.NewGuid().ToString("N"), "beauty.json");
     var settings = new GenerationEffectsController(settingsPath); int failures = 0;
@@ -159,4 +287,12 @@ sealed class TestPacket : IDisposable
 {
     internal bool Disposed { get; private set; }
     public void Dispose() => Disposed = true;
+}
+
+
+sealed class PlayoutTestClock : TimeProvider
+{
+    public long Timestamp;
+    public override long TimestampFrequency => 1000;
+    public override long GetTimestamp() => Timestamp;
 }

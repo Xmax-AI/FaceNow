@@ -17,6 +17,7 @@ if (!$ReleaseDirectory) {
 $ReleaseDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReleaseDirectory)
 if (Test-Path -LiteralPath $ReleaseDirectory) { throw "Release directory already exists: $ReleaseDirectory" }
 if (Test-Path $BuildRoot) { throw 'Use a fresh local BuildRoot for the two edition packages.' }
+& "$PSScriptRoot/camera-build-manifest.ps1" -CameraBuildRoot $CameraBuildRoot
 New-Item -ItemType Directory $BuildRoot | Out-Null
 foreach ($edition in $editions.Keys) {
     $root = Join-Path $BuildRoot $edition

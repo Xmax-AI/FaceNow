@@ -47,13 +47,23 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
         ("4:3", new(1536, 1152)),
     ];
 
+    private static IReadOnlyList<(string Ratio, RealtimeVideoFormat Format)> FlashCameraPresets { get; } =
+    [
+        ("16:9", new(1280, 704)),
+        ("9:16", new(704, 1280)),
+        ("1:1", new(960, 960)),
+        ("3:4", new(768, 1024)),
+        ("4:3", new(1024, 768)),
+    ];
+
+    private RealtimeModel model = RealtimeModel.X2_1;
     private RealtimeVideoFormat format = CameraPresets[0].Format;
     private CameraRotation rotation;
     private string sessionKey = "", sessionCamera = "";
 
     private static XmaxEnvironment ServiceEnvironment => FaceNow.Core.Product.ProductProfile.Current.IsOverseas ? XmaxEnvironment.Global : XmaxEnvironment.China;
 
-    private const RealtimeModel ServiceModel = RealtimeModel.X2_1;
+    private RealtimeModel sessionModel;
     private RealtimeVideoFormat sessionFormat;
     private CameraRotation sessionRotation;
     private RealtimeVideoTrack? local, remote;
@@ -92,6 +102,30 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
             Changed();
             Changed(nameof(LocalTitle));
         }
+    }
+
+    internal RealtimeModel SelectedModel => model;
+
+    internal IReadOnlyList<(string Ratio, RealtimeVideoFormat Format)> ModelCameraPresets =>
+        model == RealtimeModel.X2_1Flash ? FlashCameraPresets : CameraPresets;
+
+    internal void SelectModel(
+        RealtimeModel value,
+        bool remember = true
+    )
+    {
+        if (!CanEdit || Active || value == model || !Enum.IsDefined(value))
+            return;
+        var previousPresets = ModelCameraPresets;
+        int index = 0;
+        while (index < previousPresets.Count && previousPresets[index].Format != format)
+            ++index;
+        model = value;
+        format = ModelCameraPresets[index < previousPresets.Count ? index : 0].Format;
+        if (remember && !IsPreview)
+            CaptureDeviceSelectionStore.SaveModel(value);
+        Changed(nameof(SelectedModel));
+        Changed(nameof(SelectedFormat));
     }
 
     public RealtimeVideoFormat SelectedFormat
@@ -223,6 +257,7 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
         {
             if (IsPreview)
                 return;
+            SelectModel(CaptureDeviceSelectionStore.LoadModel(), remember: false);
             LoadAudioOutputPreferences();
             _ = RefreshVirtualMicrophoneAsync();
             await GuardAsync(async () =>
@@ -292,12 +327,13 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
             throw new InvalidOperationException("Select a camera before starting. Choose your physical camera for live video.");
         }
         var requestedFormat = SelectedFormat;
+        var requestedModel = SelectedModel;
         var requestedCamera = SelectedCamera;
         var requestedMicrophone = Microphone;
         var requestedRotation = SelectedRotation;
         if (session is not null && localStream is not null && sessionKey == ApiKey &&
             sessionCamera == requestedCamera.Id && sessionFormat == requestedFormat &&
-            sessionRotation == requestedRotation)
+            sessionRotation == requestedRotation && sessionModel == requestedModel)
             return;
         await StopAsync();
         int current = ++revision;
@@ -309,7 +345,7 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
         });
         var next = client.CreateRealtimeManager(new()
         {
-            Model = ServiceModel,
+            Model = requestedModel,
             AdaptiveQualityEnabled = true
         });
         session = next;
@@ -317,6 +353,7 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
         sessionCamera = requestedCamera.Id;
         sessionFormat = requestedFormat;
         sessionRotation = requestedRotation;
+        sessionModel = requestedModel;
         LocalVideo = RemoteVideo = null;
         foreach (var row in TimingRows.Concat(UplinkRows).Concat(UplinkNetworkRows).Concat(DownlinkRows).Concat(DownlinkNetworkRows))
             row.Value = "—";
@@ -334,7 +371,10 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
         try
         {
             effects.BeginSession();
-            var pipeline = await RemoteCameraPump.StartAsync(next, cameraOutput, requestedFormat,
+            double requestedRatio = (double)requestedFormat.Width / requestedFormat.Height;
+            var outputFormat = CameraPresets.MinBy(preset =>
+                Math.Abs(requestedRatio / ((double)preset.Format.Width / preset.Format.Height) - 1)).Format;
+            var pipeline = await RemoteCameraPump.StartAsync(next, cameraOutput, outputFormat,
                 failure => dispatcher.InvokeAsync(() => { if (current == revision) ReportCameraOutputError(failure); }), effects,
                 failure => dispatcher.InvokeAsync(() => { if (current == revision) ReportError(new InvalidOperationException("Beauty unavailable. Original video has been restored.")); }),
                 enableOutput: false, microphoneFaulted: VirtualMicrophoneStatus == VirtualMicrophoneState.Enabled ? failure => dispatcher.InvokeAsync(() =>
@@ -370,10 +410,10 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
                 preparationToken
             );
         }
-        catch
+        catch (Exception failure)
         {
             if (current == revision)
-                await StopAsync();
+                await StopAsync(RejectedGenerationKey(failure));
             throw;
         }
         finally

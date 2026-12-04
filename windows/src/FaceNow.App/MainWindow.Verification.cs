@@ -33,12 +33,21 @@ public sealed partial class MainWindow
         Directory.CreateDirectory(output);
         var target = element ?? root;
         await Task.Delay(150);
+        await UntilAsync(() => target.IsLoaded && target.ActualWidth > 0 && target.ActualHeight > 0);
+        target.UpdateLayout();
+        int renderWidth = Math.Max(1, (int)(target.ActualWidth * renderScale));
+        int renderHeight = Math.Max(1, (int)(target.ActualHeight * renderScale));
         var bitmap = new RenderTargetBitmap();
-        await bitmap.RenderAsync(
-            target,
-            (int)(target.ActualWidth * renderScale),
-            (int)(target.ActualHeight * renderScale)
-        );
+        try
+        {
+            await bitmap.RenderAsync(target, renderWidth, renderHeight);
+        }
+        catch (ArgumentException failure)
+        {
+            throw new InvalidOperationException(
+                $"Screenshot {name} could not render {renderWidth}x{renderHeight}: " +
+                $"loaded={target.IsLoaded}, visible={target.Visibility}, rooted={target.XamlRoot is not null}.", failure);
+        }
         using var reader = DataReader.FromBuffer(await bitmap.GetPixelsAsync());
         byte[] pixels = new byte[reader.UnconsumedBufferLength];
         reader.ReadBytes(pixels);
@@ -53,8 +62,8 @@ public sealed partial class MainWindow
             96,
             pixels
         );
-        encoder.BitmapTransform.ScaledWidth = (uint)(target.ActualWidth * renderScale);
-        encoder.BitmapTransform.ScaledHeight = (uint)(target.ActualHeight * renderScale);
+        encoder.BitmapTransform.ScaledWidth = (uint)renderWidth;
+        encoder.BitmapTransform.ScaledHeight = (uint)renderHeight;
         await encoder.FlushAsync();
         using var encoded = new DataReader(stream.GetInputStreamAt(0));
         await encoded.LoadAsync((uint)stream.Size);

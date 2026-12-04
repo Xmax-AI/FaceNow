@@ -1,6 +1,7 @@
 // Copyright (c) 2026 XMAX.AI PTE. LTD.
 #pragma once
 #include <stdint.h>
+#include <stdbool.h>
 #include <AudioUnit/AudioUnit.h>
 
 /// An owned, fixed-capacity stereo Float32 timeline; one writer and concurrent readers.
@@ -25,6 +26,15 @@ void AudioTimelineBufferWrite(AudioTimelineBuffer* _Nullable buffer, uint64_t fi
 uint32_t AudioTimelineBufferRead(AudioTimelineBuffer* _Nullable buffer, uint64_t firstFrame, float* _Nullable samples, uint32_t frames);
 /// Maps host seconds to this buffer's sample clock and copies a packet outside the render callback.
 void AudioTimelineBufferSchedule(AudioTimelineBuffer* _Nullable buffer, double hostSeconds, const float* _Nullable samples, uint32_t frames);
+/// Enables 2 ms fades at PCM gaps and seams. Call before starting the render callback.
+void AudioTimelineBufferEnableSeamSmoothing(AudioTimelineBuffer* _Nullable buffer);
+/// Writes a scheduled packet, optionally marking its first sample as a discontinuity.
+void AudioTimelineBufferSchedulePacket(AudioTimelineBuffer* _Nullable buffer, double hostSeconds,
+    const float* _Nullable samples, uint32_t frames, bool seam);
+/// Returns the exclusive end of the output callback's current slice in host seconds, or zero before rendering.
+double AudioTimelineBufferRenderedThrough(const AudioTimelineBuffer* _Nullable buffer);
+/// Returns and clears the number of samples clipped by output gain since the previous read.
+uint64_t AudioTimelineBufferTakeClippedSamples(AudioTimelineBuffer* _Nullable buffer);
 /// An allocation-free, lock-free AUHAL render callback; one serialized output callback per buffer.
 OSStatus AudioTimelineBufferRender(void* _Nonnull context, AudioUnitRenderActionFlags* _Nonnull flags, const AudioTimeStamp* _Nonnull timeStamp,
                                   UInt32 bus, UInt32 frames, AudioBufferList* _Nullable output);

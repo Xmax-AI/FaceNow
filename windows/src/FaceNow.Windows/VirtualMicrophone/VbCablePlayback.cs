@@ -16,16 +16,14 @@ internal enum VbCableDeviceState
 
 internal sealed class VbCablePlayback : IDisposable
 {
-    internal const int SampleRate = 48000;
     internal const string OutputEndpointLabel = "CABLE Output";
     private const string AdapterName = "VB-Audio Virtual Cable";
     private readonly MMDevice device;
     private readonly WasapiOut player;
-    private readonly BufferedWaveProvider buffer = new(new WaveFormat(SampleRate, 16, 1))
-    {
-        BufferDuration = TimeSpan.FromMilliseconds(120),
-        ReadFully = true
-    };
+    private readonly MicrophonePlayoutBuffer buffer;
+
+    internal WaveFormat Format => buffer.WaveFormat;
+    internal (int Rebuffered, int Seams, int Dropped) Diagnostics => buffer.Diagnostics;
 
     internal static (VbCableDeviceState State, string? OutputName) GetDeviceStatus()
     {
@@ -90,27 +88,33 @@ internal sealed class VbCablePlayback : IDisposable
         }
         try
         {
+            // WasapiOut initially exposes the shared render endpoint mix format.
+            var mix = player.OutputWaveFormat;
+            buffer = new(new WaveFormat(mix.SampleRate, 16, Math.Min(2, mix.Channels)));
             player.PlaybackStopped += (_, args) => { if (args.Exception is { } error) faulted(error); };
             player.Init(buffer);
             player.Play();
         }
         catch
         {
-            Dispose();
+            try
+            {
+                player.Dispose();
+            }
+            finally
+            {
+                device.Dispose();
+            }
             throw;
         }
     }
 
-    internal void Write(
-        byte[] pcm,
-        int count,
+    internal bool Write(
+        ArraySegment<byte> pcm,
+        long presentation,
+        bool resetTimeline,
         bool discontinuous
-    )
-    {
-        if (discontinuous || buffer.BufferedBytes + count > buffer.BufferLength)
-            buffer.ClearBuffer();
-        buffer.AddSamples(pcm, 0, count);
-    }
+    ) => buffer.Write(pcm, presentation, resetTimeline, discontinuous);
 
     public void Dispose()
     {
@@ -120,7 +124,6 @@ internal sealed class VbCablePlayback : IDisposable
         }
         finally
         {
-            buffer.ClearBuffer();
             device.Dispose();
         }
     }

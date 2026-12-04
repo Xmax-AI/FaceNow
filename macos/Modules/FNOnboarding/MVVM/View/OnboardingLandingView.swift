@@ -18,7 +18,7 @@ final class OnboardingLandingView: Canvas {
     @Injected(\.onboardingRepo) private var onboardingRepo: OnboardingRepository
 
     /// Starts capture with the chosen resolution and appearance.
-    var onStart: ((RealtimeCameraFormat, GenerationReference, CameraRotation) -> Void)?
+    var onStart: ((RealtimeVideoFormat, GenerationReference, CameraRotation) -> Void)?
 
     /// Reports a reference image that could not be imported or approved.
     var onReferenceImportError: ((String) -> Void)?
@@ -71,14 +71,20 @@ final class OnboardingLandingView: Canvas {
         return view
     }()
 
-    /// Maps the visible aspect ratios to the X2.1 camera presets in display order.
-    private static let resolutionOptions: [(title: String, preset: RealtimeCameraFormat)] = [
-        ("16:9", .resolution1920x1080),
-        ("9:16", .resolution1080x1920),
-        ("1:1", .resolution1408x1408),
-        ("3:4", .resolution1152x1536),
-        ("4:3", .resolution1536x1152),
+    /// Keeps the existing aspect-ratio controls in their visual order.
+    private static let resolutionOptions: [(title: String, ratio: Double)] = [
+        ("16:9", 16.0 / 9),
+        ("9:16", 9.0 / 16),
+        ("1:1", 1),
+        ("3:4", 3.0 / 4),
+        ("4:3", 4.0 / 3),
     ]
+
+    /// The SDK model whose format choices are currently displayed.
+    private var displayedModel: RealtimeModel?
+
+    /// The SDK camera format selected by each available aspect-ratio control.
+    private var cameraFormats: [Int: RealtimeVideoFormat] = [:]
 
     /// Shared selection and upload state for the strip and its catalog dialog.
     let referenceModel = HomeReferenceViewModel()
@@ -120,9 +126,9 @@ final class OnboardingLandingView: Canvas {
         view.loadingOpacity = 0.65
         view.onClick = { [weak self] in
             guard let self, self.referenceModel.canEdit,
-                let index = self.resolutionPicker.selectedIndex
+                let index = self.resolutionPicker.selectedIndex, let format = self.cameraFormats[index]
             else { return }
-            self.onStart?(Self.resolutionOptions[index].preset, self.referenceModel.selected, self.rotationPicker.rotation)
+            self.onStart?(format, self.referenceModel.selected, self.rotationPicker.rotation)
         }
         return view
     }()
@@ -157,10 +163,6 @@ final class OnboardingLandingView: Canvas {
             style: .videoOverlay
         )
         view.horizontalPadding = 12
-        for (control, option) in zip(view.selectionControls, Self.resolutionOptions) {
-            let size = option.preset.size
-            control.toolTip = "\(Int(size.width)) × \(Int(size.height))"
-        }
         return view
     }()
 
@@ -283,6 +285,43 @@ final class OnboardingLandingView: Canvas {
         let warningHeight = setupReminder.preferredHeight(width: stageWidth)
         return titleHeight + titleGap + (warningHeight > 0 ? warningHeight + 12 : 0)
             + stageHeight + 16 + copyrightHeight
+    }
+
+    /// Updates capture formats while retaining the selected aspect ratio when the model supports it.
+    func updateCameraModel(
+        _ model: RealtimeModel
+    ) {
+        guard model != displayedModel else { return }
+        displayedModel = model
+        cameraFormats = Self.cameraFormats(for: model)
+
+        for (index, control) in resolutionPicker.selectionControls.enumerated() {
+            let format = cameraFormats[index]
+            control.toolTip = format.map { "\($0.width) × \($0.height)" }
+            resolutionPicker.setEnabled(format != nil, at: index)
+        }
+        if resolutionPicker.selectedIndex.flatMap({ cameraFormats[$0] }) == nil {
+            resolutionPicker.selectedIndex = Self.resolutionOptions.indices.first {
+                cameraFormats[$0] == model.defaultCameraVideoFormat
+            } ?? cameraFormats.keys.min()
+        }
+    }
+
+    /// Uses SDK dimensions and frame rates, including canvas sizes rounded for model alignment.
+    private static func cameraFormats(
+        for model: RealtimeModel
+    ) -> [Int: RealtimeVideoFormat] {
+        let supported = model.supportedVideoFormats
+        let formats = supported.isEmpty ? [model.defaultCameraVideoFormat] : supported
+        return formats.reduce(into: [:]) { options, format in
+            let ratio = Double(format.width) / Double(format.height)
+            let index = resolutionOptions.indices.min {
+                abs(ratio / resolutionOptions[$0].ratio - 1) < abs(ratio / resolutionOptions[$1].ratio - 1)
+            } ?? 0
+            if options[index] == nil || format == model.defaultCameraVideoFormat {
+                options[index] = format
+            }
+        }
     }
 
     /// Keeps unavailable starts clickable for coordinator feedback while blocking duplicate startup requests.

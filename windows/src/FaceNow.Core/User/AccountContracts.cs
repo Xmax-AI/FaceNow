@@ -135,6 +135,9 @@ public interface IGenerationAccess
     /// </summary>
     string GetVerifiedGenerationKey();
 
+    /// <summary>Reconciles a rejected generation key with the current account's active keys.</summary>
+    Task RefreshRejectedGenerationKeyAsync(string rejectedKey, CancellationToken token = default);
+
     /// <summary>
     /// Checks the last confirmed credit balance before starting generation.
     /// </summary>

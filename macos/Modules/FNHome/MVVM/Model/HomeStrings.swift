@@ -35,6 +35,15 @@ enum HomeStrings {
         )
     }
 
+    /// The accessible name and tooltip for choosing a realtime model.
+    static var generationModel: String {
+        Localization.string(
+            "home.generation_model",
+            table: "Home",
+            defaultValue: "Generation model"
+        )
+    }
+
     /// The home-toolbar entry and popover title for virtual media devices.
     static var virtualDevices: String {
         Localization.string(

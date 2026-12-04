@@ -94,7 +94,7 @@ final class VideoFrameRenderer {
     }
 
     /// Normalizes video into the output canvas before compositing artwork and subtitles.
-    /// Callers that preserve aspect ratio fill uncovered areas with black.
+    /// Aspect-preserving callers fill between landscape 16:9 formats and fit other combinations.
     func normalize(
         _ pixelBuffer: CVPixelBuffer,
         subtitle: CIImage? = nil,
@@ -118,7 +118,13 @@ final class VideoFrameRenderer {
         let scaleY = bounds.height / image.extent.height
         let resized: CIImage
         if preservesAspectRatio, scaleX != scaleY {
-            let scale = min(scaleX, scaleY)
+            let fillsCanvas =
+                VideoFormat.isLandscape16By9(width: format.width, height: format.height)
+                && VideoFormat.isLandscape16By9(
+                    width: CVPixelBufferGetWidth(pixelBuffer),
+                    height: CVPixelBufferGetHeight(pixelBuffer)
+                )
+            let scale = fillsCanvas ? max(scaleX, scaleY) : min(scaleX, scaleY)
             let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             let centered = scaled.transformed(
                 by: CGAffineTransform(
@@ -126,7 +132,7 @@ final class VideoFrameRenderer {
                     y: bounds.midY - scaled.extent.midY
                 )
             )
-            resized = centered.composited(over: CIImage(color: .black).cropped(to: bounds))
+            resized = centered.composited(over: CIImage(color: .black).cropped(to: bounds)).cropped(to: bounds)
         } else {
             resized = image.transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
         }

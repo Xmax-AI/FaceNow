@@ -16,6 +16,7 @@ using Windows.System;
 using FaceNow.Windows.Studio.ViewModels;
 using FaceNow.App.Controls;
 using FaceNow.App.Platform;
+using Xmax.SDK;
 
 namespace FaceNow.App;
 
@@ -141,28 +142,24 @@ public sealed partial class MainWindow
         return button;
     }
 
+    private static string ModelName(
+        RealtimeModel model
+    ) => model == RealtimeModel.X2_1Flash ? "X2.1 Flash" : "X2.1";
+
     private void OpenModels()
     {
-        var row = new Grid();
-        row.Children.Add(Theme.Text("X2.1", 13, "#2F46E2"));
-        var check = Theme.Text("✓", 13, "#2F46E2");
-        check.FontFamily = new("Segoe UI Symbol");
-        check.HorizontalAlignment = HorizontalAlignment.Right;
-        row.Children.Add(check);
-        var model = new Button
+        var list = new StackPanel { Spacing = 2 };
+        foreach (var model in Enum.GetValues<RealtimeModel>())
         {
-            Template = Theme.ButtonTemplate,
-            Content = row,
-            Height = 36,
-            Background = Theme.Brush("#EEF1FF"),
-            BorderThickness = new(0),
-            CornerRadius = new(8),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new(10, 0, 10, 0)
-        };
-        model.Click += (_, _) => ClosePopups();
-        OpenPopup(modelButton, model, 240, 7);
+            var button = CreateInputPickerRow(ModelName(model), model == Model.SelectedModel);
+            button.Click += (_, _) =>
+            {
+                Model.SelectModel(model);
+                ClosePopups();
+            };
+            list.Children.Add(button);
+        }
+        OpenPopup(modelButton, list, 180, 7);
     }
 
     private void OpenKey()

@@ -15,7 +15,8 @@
 ## 原生实现
 
 - CLSID：`{C1EF1269-DBA1-473B-BD21-7F3695635A11}`。
-- 注册名称为 `FaceNow 虚拟摄像头`。Windows 会在设备列表中追加本地化的系统后缀。设备设置会注册新名称，再移除旧名称的注册。
+- 国内版注册为 `FaceNow 虚拟摄像头`，海外版注册为 `FaceNow Virtual Camera`。Windows 会在设备列表中追加本地化的系统后缀。同一台电脑上切换版本时，在 FaceNow 中重新设置摄像头即可更新共享设备的名称。
+- 国内版虚拟麦克风使用 `FaceNow 虚拟麦克风`，海外版使用 `FaceNow Virtual Microphone`。麦克风设置可为共享的 VB-CABLE 录音端点应用当前版本的名称，Windows 会请求管理员授权，并可能在显示名称后追加驱动名称。
 - `MFVirtualCameraType_SoftwareCameraSource`、`MFVirtualCameraLifetime_System`、`MFVirtualCameraAccess_CurrentUser`。
 - 安装目录：`Program Files/FaceNow/Camera/<DLL SHA256 前 12 字节>/FaceNow.CameraSource.dll`。新版本使用新目录，避免覆盖被占用 DLL；历史版本清理由正式安装器实现。
 - COM：HKLM `Software/Classes/CLSID/{CLSID}/InProcServer32`，线程模型 Both。

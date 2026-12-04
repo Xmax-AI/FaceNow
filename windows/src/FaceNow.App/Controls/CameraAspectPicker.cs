@@ -24,7 +24,8 @@ internal sealed class CameraAspectPicker : UserControl
         </ControlTemplate>
         """);
 
-    private readonly Dictionary<RealtimeVideoFormat, RadioButton> segments = [];
+    private readonly RadioButton[] segments;
+    private IReadOnlyList<(string Ratio, RealtimeVideoFormat Format)> options;
 
     internal event Action<RealtimeVideoFormat>? SelectionChanged;
 
@@ -32,6 +33,8 @@ internal sealed class CameraAspectPicker : UserControl
         IReadOnlyList<(string Ratio, RealtimeVideoFormat Format)> options
     )
     {
+        this.options = options;
+        segments = new RadioButton[options.Count];
         Height = 34;
         HorizontalAlignment = HorizontalAlignment.Center;
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
@@ -54,7 +57,8 @@ internal sealed class CameraAspectPicker : UserControl
         double segmentWidth = Math.Ceiling(labels.Max(label => label.DesiredSize.Width)) + 24;
         for (int i = 0; i < options.Count; i++)
         {
-            var (ratio, format) = options[i];
+            int index = i;
+            var (ratio, format) = options[index];
             var label = labels[i];
             var surface = Theme.Brush("#00000000");
             var foreground = Theme.Brush("#D9FFFFFF");
@@ -83,7 +87,7 @@ internal sealed class CameraAspectPicker : UserControl
                 ToggleButton.IsCheckedProperty,
                 (_, _) => RefreshSegment()
             );
-            segment.Checked += (_, _) => SelectionChanged?.Invoke(format);
+            segment.Checked += (_, _) => SelectionChanged?.Invoke(this.options[index].Format);
             segment.PointerEntered += (_, _) =>
             {
                 hovered = true;
@@ -106,18 +110,29 @@ internal sealed class CameraAspectPicker : UserControl
             };
             AutomationProperties.SetName(segment, ratio);
             ToolTipService.SetToolTip(segment, $"{format.Width} × {format.Height}");
-            segments.Add(format, segment);
+            segments[index] = segment;
             row.Children.Add(segment);
         }
     }
 
     internal void Update(
+        IReadOnlyList<(string Ratio, RealtimeVideoFormat Format)> modelOptions,
         RealtimeVideoFormat format,
         bool enabled
     )
     {
-        if (segments.TryGetValue(format, out var selected))
-            selected.IsChecked = true;
+        if (!ReferenceEquals(options, modelOptions))
+        {
+            options = modelOptions;
+            for (int index = 0; index < segments.Length; ++index)
+            {
+                var size = options[index].Format;
+                ToolTipService.SetToolTip(segments[index], $"{size.Width} × {size.Height}");
+            }
+        }
+        for (int index = 0; index < segments.Length; ++index)
+            if (options[index].Format == format)
+                segments[index].IsChecked = true;
         IsEnabled = enabled;
         LoginMotion.Opacity(this, enabled ? 1 : .5);
     }

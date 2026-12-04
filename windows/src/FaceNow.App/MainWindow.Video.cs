@@ -73,11 +73,16 @@ public sealed partial class MainWindow
         canvas.Children.Add(statistics);
     }
 
+    private static VideoContentMode PreviewContentMode(
+        RealtimeVideoFormat format
+    ) => format.Width > 0 && format.Height > 0 &&
+        (format.Width * 9UL == format.Height * 16UL || format.Width * 11UL == format.Height * 20UL)
+            ? VideoContentMode.Fill : VideoContentMode.Fit;
+
     private void RefreshVideoPanels()
     {
-        var format = Model.SelectedFormat;
-        localVideoView.ContentMode = resultVideoView.ContentMode = format.Width * 9 == format.Height * 16
-            ? VideoContentMode.Fill : VideoContentMode.Fit;
+        localVideoView.ContentMode = PreviewContentMode(Model.LocalVideo?.VideoFormat ?? Model.SelectedFormat);
+        resultVideoView.ContentMode = PreviewContentMode(Model.RemoteVideo?.VideoFormat ?? Model.SelectedFormat);
         localPlaceholder.Text = Model.LocalPlaceholder;
         resultPlaceholder.Text = Model.ResultPlaceholder;
         localStatistics.Visibility = remoteStatistics.Visibility = Model.StatisticsVisible ? Visibility.Visible : Visibility.Collapsed;

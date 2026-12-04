@@ -60,7 +60,7 @@ public sealed partial class MainWindow
         branding.Children.Add(brandName);
         branding.Children.Add(previewBadge);
         header.Children.Add(branding);
-        foreach (var button in new[] { modelButton, keyButton, homeVirtualCamera })
+        foreach (var button in new[] { homeVirtualCamera, modelButton, keyButton })
             homeControls.Children.Add(button);
         homeControls.VerticalAlignment = sessionControls.VerticalAlignment = VerticalAlignment.Top;
         header.Children.Add(homeControls);
@@ -71,6 +71,8 @@ public sealed partial class MainWindow
         homeVirtualCamera.Click += (_, _) => OpenVirtualCameraSettings(homeVirtualCamera);
         AutomationProperties.SetName(cameraButton, AppText.Get("Select Camera"));
         AutomationProperties.SetName(keyButton, AppText.Get("API Key"));
+        AutomationProperties.SetName(modelButton, AppText.Get("Generation model"));
+        ToolTipService.SetToolTip(modelButton, AppText.Get("Generation model"));
         AutomationProperties.SetName(StartButton, AppText.Get("Start Camera"));
         ToolTipService.SetToolTip(keyButton, AppText.Get("API Key"));
         cameraButton.Click += (_, _) => OpenCameras();

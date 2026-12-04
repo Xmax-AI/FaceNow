@@ -5,7 +5,7 @@
 
 #pragma once
 
-bool DeviceExists(bool* nameCurrent = nullptr) {
+bool DeviceExists(bool* nameCurrent = nullptr, const wchar_t* cameraName = CameraName) {
     ComPtr<ICreateDevEnum> enumerator;
     Check(CoCreateInstance(CLSID_SystemDeviceEnum, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&enumerator)), "open DirectShow device enumerator");
     ComPtr<IEnumMoniker> devices;
@@ -25,7 +25,7 @@ bool DeviceExists(bool* nameCurrent = nullptr) {
         if (!match) continue;
         if (nameCurrent) {
             *nameCurrent = SUCCEEDED(properties->Read(L"FriendlyName", &value, nullptr)) && value.vt == VT_BSTR && value.bstrVal &&
-                std::wstring_view(value.bstrVal) == CameraName;
+                std::wstring_view(value.bstrVal) == cameraName;
             VariantClear(&value);
         }
         return true;
@@ -35,11 +35,11 @@ bool DeviceExists(bool* nameCurrent = nullptr) {
 
 bool HasRegistration() { return !InstalledSource().empty() || DeviceExists(); }
 
-void Status() {
+void Status(const wchar_t* cameraName) {
     auto path = InstalledSource();
     bool installed = !path.empty() && fs::is_regular_file(path);
     bool nameCurrent = false;
-    bool registered = DeviceExists(&nameCurrent);
+    bool registered = DeviceExists(&nameCurrent, cameraName);
     std::wstring endpoint;
     if (registered) {
         DWORD session = 0;
@@ -64,24 +64,26 @@ void CallRegistration(const fs::path& path, const char* operation) {
     Check(result, operation);
 }
 
-void Install() {
+void Install(bool overseas) {
     auto previous = fs::path(InstalledSource());
+    bool previousOverseas = false;
+    DeviceExists(&previousOverseas, OverseasCameraName);
     auto destination = DeploySource();
     try {
-        CallRegistration(destination, "DllRegisterServer");
+        CallRegistration(destination, overseas ? "DllRegisterServerOverseas" : "DllRegisterServer");
     } catch (...) {
         if (!previous.empty() && fs::is_regular_file(previous))
-            CallRegistration(previous, "DllRegisterServer");
+            CallRegistration(previous, previousOverseas ? "DllRegisterServerOverseas" : "DllRegisterServer");
         throw;
     }
     std::cout << "{\"installed\":true}\n";
 }
 
-void Enable() {
+void Enable(const wchar_t* cameraName) {
     bool nameCurrent = false;
-    if (!fs::is_regular_file(InstalledSource()) || !DeviceExists(&nameCurrent) || !nameCurrent)
+    if (!fs::is_regular_file(InstalledSource()) || !DeviceExists(&nameCurrent, cameraName) || !nameCurrent)
         throw Failure{HRESULT_FROM_WIN32(ERROR_NOT_FOUND), "find the registered FaceNow DirectShow camera"};
-    Status();
+    Status(cameraName);
 }
 
 void RemoveInstalledDirectShow() {
@@ -113,5 +115,5 @@ void Remove() {
             if (!removed) throw Failure{E_FAIL, "remove DirectShow camera"};
         }
     }
-    Status();
+    Status(CameraName);
 }

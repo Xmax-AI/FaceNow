@@ -8,6 +8,9 @@
 #include <string>
 inline constexpr wchar_t SourceId[] = L"{C1EF1269-DBA1-473B-BD21-7F3695635A11}";
 inline constexpr wchar_t CameraName[] = L"FaceNow 虚拟摄像头";
+inline constexpr wchar_t OverseasCameraName[] = L"FaceNow Virtual Camera";
+inline constexpr wchar_t MicrophoneName[] = L"FaceNow 虚拟麦克风";
+inline constexpr wchar_t OverseasMicrophoneName[] = L"FaceNow Virtual Microphone";
 inline constexpr wchar_t LegacyCameraName[] = L"FaceNow - Xmax Virtual Camera";
 inline constexpr wchar_t UserKey[] = L"Software\\XMAX.AI\\FaceNow\\VirtualCamera";
 inline constexpr wchar_t ClassKey[] = L"Software\\Classes\\CLSID\\{C1EF1269-DBA1-473B-BD21-7F3695635A11}\\InProcServer32";

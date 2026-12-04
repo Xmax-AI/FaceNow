@@ -459,9 +459,20 @@ final class UserRepository: ObservableObject {
         errorMessage = nil
     }
 
-    /// Loads this user's keys and keeps a still-valid selection stable.
+    /// Reconciles a rejected SDK credential against the current account's key list.
+    func refreshGenerationAPIKey(
+        afterRejecting rejectedKey: String
+    ) async {
+        guard hasVerifiedSession, !rejectedKey.isEmpty,
+            apiKey.trimmingCharacters(in: .whitespacesAndNewlines) == rejectedKey
+        else { return }
+        await reloadKeys(rejectedKey: rejectedKey)
+    }
+
+    /// Loads this user's keys and prefers a different active key after a server rejection.
     func reloadKeys(
-        preferredKey: String? = nil
+        preferredKey: String? = nil,
+        rejectedKey: String? = nil
     ) async {
         guard let token, !isLoadingKeys else { return }
         isLoadingKeys = true
@@ -474,15 +485,28 @@ final class UserRepository: ObservableObject {
                 bearerToken: token
             )
             guard lifecycle == operation, !Task.isCancelled else { return }
+            let accountRecords: [APIKeyRecord]
             if isAPIKeySession {
-                _ = try verifiedAPIKey(
-                    token,
-                    in: records
-                )
+                let loginKey = try verifiedAPIKey(token, in: records)
+                accountRecords = records.filter {
+                    $0.userUid == loginKey.userUid && $0.tenantName == loginKey.tenantName
+                }
+            } else {
+                accountRecords = records
             }
-            keys = records.filter { $0.status == "active" && !$0.apiKey.isEmpty }
+            keys = accountRecords.filter {
+                $0.status == "active" && !$0.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
             let selected = preferredKey ?? apiKey
-            apiKey = keys.first(where: { $0.apiKey == selected })?.apiKey ?? keys.first?.apiKey ?? ""
+            if let rejectedKey, selected.trimmingCharacters(in: .whitespacesAndNewlines) == rejectedKey,
+                let replacement = keys.first(where: {
+                    $0.apiKey.trimmingCharacters(in: .whitespacesAndNewlines) != rejectedKey
+                })
+            {
+                apiKey = replacement.apiKey
+            } else {
+                apiKey = keys.first(where: { $0.apiKey == selected })?.apiKey ?? keys.first?.apiKey ?? ""
+            }
             errorMessage = nil
         } catch {
             guard lifecycle == operation, !Task.isCancelled else { return }

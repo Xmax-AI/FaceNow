@@ -36,7 +36,7 @@ final class HomeViewModel {
 
     /// Opens local capture after validating permission; cloud generation validates its own credentials.
     func startCamera(
-        preset: RealtimeCameraFormat,
+        videoFormat: RealtimeVideoFormat,
         reference: GenerationReference,
         rotation: CameraRotation,
         requestedAt: UInt64
@@ -47,7 +47,7 @@ final class HomeViewModel {
             return
         }
         await generationRepo.start(
-            preset: preset,
+            videoFormat: videoFormat,
             initialReference: reference,
             rotation: rotation,
             requestedAt: requestedAt

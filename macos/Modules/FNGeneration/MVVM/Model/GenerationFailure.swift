@@ -5,8 +5,11 @@
 
 import Foundation
 
-/// Recognizes platform credit failures without changing unrelated server messages.
+/// Recognizes platform failures that require account recovery.
 enum GenerationFailure {
+
+    /// The business code returned when the generation endpoint rejects the API key.
+    static let rejectedAPIKeyCode = 46002
 
     /// Prefers platform business codes and accepts explicit legacy credit-exhaustion descriptions.
     static func isInsufficientCredits(

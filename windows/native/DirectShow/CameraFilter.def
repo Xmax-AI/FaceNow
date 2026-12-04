@@ -2,4 +2,5 @@ EXPORTS
     DllCanUnloadNow PRIVATE
     DllGetClassObject PRIVATE
     DllRegisterServer PRIVATE
+    DllRegisterServerOverseas PRIVATE
     DllUnregisterServer PRIVATE

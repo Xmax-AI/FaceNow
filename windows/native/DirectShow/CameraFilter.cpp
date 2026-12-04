@@ -308,7 +308,7 @@ public:
     }
 };
 
-HRESULT RegisterCaptureCategory(bool install) {
+HRESULT RegisterCaptureCategory(bool install, const wchar_t* cameraName = FilterName) {
     Microsoft::WRL::ComPtr<IFilterMapper2> mapper;
     HRESULT result = CoCreateInstance(CLSID_FilterMapper2, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&mapper));
     if (FAILED(result)) return result;
@@ -321,7 +321,7 @@ HRESULT RegisterCaptureCategory(bool install) {
     filter.dwMerit = MERIT_DO_NOT_USE;
     filter.cPins2 = 1;
     filter.rgPins2 = &pin;
-    return mapper->RegisterFilter(FilterId, FilterName, nullptr, &CLSID_VideoInputDeviceCategory, nullptr, &filter);
+    return mapper->RegisterFilter(FilterId, cameraName, nullptr, &CLSID_VideoInputDeviceCategory, nullptr, &filter);
 }
 }
 
@@ -333,17 +333,29 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved) {
     return DllEntryPoint(module, reason, reserved);
 }
 
-STDAPI DllRegisterServer() {
+static HRESULT RegisterServer(const wchar_t* cameraName) {
     HRESULT result = AMovieDllRegisterServer2(TRUE);
     if (FAILED(result)) return result;
     const HRESULT apartment = CoInitialize(nullptr);
     result = apartment;
     if (SUCCEEDED(apartment) || apartment == RPC_E_CHANGED_MODE) {
-        result = RegisterCaptureCategory(true);
+        result = RegisterCaptureCategory(true, cameraName);
         if (SUCCEEDED(apartment)) CoUninitialize();
     }
     if (FAILED(result)) AMovieDllRegisterServer2(FALSE);
     return result;
+}
+
+STDAPI DllRegisterServer() {
+    return RegisterServer(FilterName);
+}
+
+STDAPI DllRegisterServerOverseas() {
+#ifdef FACENOW_DIRECTSHOW_PROTOTYPE
+    return RegisterServer(FilterName);
+#else
+    return RegisterServer(OverseasCameraName);
+#endif
 }
 
 STDAPI DllUnregisterServer() {

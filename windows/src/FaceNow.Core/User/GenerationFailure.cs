@@ -10,6 +10,8 @@ namespace FaceNow.Core.User;
 /// <summary>Identifies credit exhaustion from platform error codes and explicit messages.</summary>
 public static class GenerationFailure
 {
+    public const int RejectedApiKeyCode = 46002;
+
     public static bool IsInsufficientCredits(
         int? apiCode,
         string message

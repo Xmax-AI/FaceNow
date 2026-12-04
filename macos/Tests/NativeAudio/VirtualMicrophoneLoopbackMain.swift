@@ -1,6 +1,5 @@
 import AVFoundation
 import CoreAudio
-import CoreVideo
 import Foundation
 
 private final class OutputObservation: @unchecked Sendable {
@@ -37,6 +36,7 @@ struct VirtualMicrophoneLoopbackMain {
 
     private static func verify() async throws {
         try verifyInputOnlyDevice()
+        let (expectedPeak, deviceRate) = try expectedTone()
         let probe = MicrophoneReadProbeStart()
         var reading = true
         defer { if reading { _ = MicrophoneReadProbeFinish(probe) } }
@@ -59,27 +59,16 @@ struct VirtualMicrophoneLoopbackMain {
                 "Enabled output was not prepared before the first PCM packet: \(preparation.failure ?? "not running")"
             )
         }
-        let video = ScheduledFrameStore()
-        video.reset(producer: producer)
-        var image: CVPixelBuffer?
-        let allocation = CVPixelBufferCreate(nil, 2, 2, kCVPixelFormatType_32BGRA, nil, &image)
-        guard allocation == kCVReturnSuccess, let image else {
-            await output.stop()
-            throw failure("Could not allocate the synthetic video-clock fixture")
-        }
+        let timing = MeetingOutputClock()
         let clock = ContinuousClock()
         let start = clock.now
         for packet in 0..<200 {
             let sourceTime = 10 + Double(packet) * 0.01
-            if packet.isMultiple(of: 2) {
-                video.submit(
-                    image,
-                    producer: producer,
-                    timestamp: sourceTime,
-                    duration: 0.02,
-                    now: AVAudioTime.seconds(forHostTime: mach_absolute_time())
-                )
-            }
+            let due = timing.map(
+                stream: producer,
+                timestamp: sourceTime,
+                arrival: AVAudioTime.seconds(forHostTime: mach_absolute_time())
+            )
             let samples = (0..<480).map { index -> Int16 in
                 let position = packet * 480 + index
                 return Int16(sin(Double(position) * 2 * .pi * 440 / 48_000) * 8192)
@@ -91,7 +80,8 @@ struct VirtualMicrophoneLoopbackMain {
                 samplesPerChannel: 480,
                 producer: producer,
                 discontinuous: packet == 0,
-                presentationTime: video.presentationTime(forSourceTimestamp: sourceTime, producer: producer)
+                presentationTime: due.presentation,
+                sourceTime: sourceTime
             )
             try await clock.sleep(until: start.advanced(by: .milliseconds((packet + 1) * 10)))
         }
@@ -100,8 +90,8 @@ struct VirtualMicrophoneLoopbackMain {
         let captured = MicrophoneReadProbeFinish(probe)
         reading = false
         let rms = captured.frames > 0 ? sqrt(captured.energy / Double(captured.frames)) : 0
-        guard captured.status == 0, captured.nonzero > 1000, rms > 0.02,
-            captured.peak > 0.20, captured.peak < 0.30
+        guard captured.status == 0, Double(captured.nonzero) >= deviceRate * 4 * 0.95,
+            rms > expectedPeak * 0.4, abs(Double(captured.peak) - expectedPeak) < expectedPeak * 0.05
         else {
             throw failure(
                 "Actual system input did not match the synthetic tone: status=\(captured.status), samples=\(captured.frames), nonzero=\(captured.nonzero), peak=\(captured.peak), RMS=\(rms)"
@@ -134,7 +124,8 @@ struct VirtualMicrophoneLoopbackMain {
             "publicDeviceHasNoOutputStreams": true,
             "writerExcludedFromNormalDeviceList": true,
             "preparedBeforeFirstPCM": true,
-            "clock": "production ScheduledFrameStore",
+            "clock": "production MeetingOutputClock",
+            "expectedPeak": expectedPeak,
             "source": "synthetic 440 Hz PCM; no cloud generation or physical microphone capture",
             "packets": 200,
             "capturedSamples": captured.frames,
@@ -147,6 +138,41 @@ struct VirtualMicrophoneLoopbackMain {
         let data = try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
         FileHandle.standardOutput.write(data)
         FileHandle.standardOutput.write(Data("\n".utf8))
+    }
+
+    /// Verifies at the user's current device gain without changing system audio settings.
+    private static func expectedTone() throws -> (peak: Double, rate: Double) {
+        guard let microphone = VirtualMicrophoneOutput.installedDevice(),
+            let writer = VirtualMicrophoneOutput.installedWriterDevice()
+        else { throw failure("Missing loopback endpoints") }
+
+        func decibels(_ device: AudioDeviceID, scope: AudioObjectPropertyScope) throws -> Double {
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeDecibels,
+                mScope: scope,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            var gain: Float32 = 0
+            var size = UInt32(MemoryLayout<Float32>.size)
+            guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &gain) == noErr
+            else { throw failure("Could not read current virtual device volume") }
+            return Double(gain)
+        }
+
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyNominalSampleRate,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var rate: Double = 0
+        var size = UInt32(MemoryLayout<Double>.size)
+        guard AudioObjectGetPropertyData(writer, &address, 0, nil, &size, &rate) == noErr
+        else { throw failure("Could not read the device sample rate") }
+        let gain = try decibels(microphone, scope: kAudioObjectPropertyScopeInput)
+            + decibels(writer, scope: kAudioObjectPropertyScopeOutput)
+        let peak = 0.25 * pow(10, gain / 20)
+        guard peak > 0.02 else { throw failure("Current virtual microphone gain is too low to verify the probe") }
+        return (peak, rate)
     }
 
     /// Requires the upgraded topology before sending any synthetic audio through the system.

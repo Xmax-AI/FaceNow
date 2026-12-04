@@ -263,6 +263,54 @@ public sealed class UserRepository(
             ?? throw new AccountException("Choose or create an API key in API key settings before starting.");
     }
 
+    public async Task RefreshRejectedGenerationKeyAsync(
+        string rejectedKey,
+        CancellationToken token = default
+    )
+    {
+        rejectedKey = rejectedKey.Trim();
+        if (IsBusy || !HasVerifiedSession || credential is not { } saved || rejectedKey.Length == 0 ||
+            !Keys.Any(item => item.Uid == SelectedKeyUid && item.ApiKey.Trim() == rejectedKey))
+            return;
+
+        string owner = Profile!.Identity;
+        var operation = Begin(token);
+        try
+        {
+            var records = await api.GetKeysAsync(saved.Value, operation.Token);
+            EnsureCurrent(operation.Version, operation.Token);
+            var active = records.Where(item => item.IsActiveFor(owner)).ToArray();
+            if (saved.Kind == CredentialKind.ApiKey && !active.Any(item => item.ApiKey == saved.Value))
+                throw new AccountException("This API key is inactive or unavailable.", 401);
+
+            string? selected = (active.FirstOrDefault(item => item.ApiKey.Trim() != rejectedKey)
+                ?? active.FirstOrDefault(item => item.Uid == saved.SelectedKeyUid)
+                ?? active.FirstOrDefault())?.Uid;
+            if (selected != saved.SelectedKeyUid)
+            {
+                var updated = new SessionCredential
+                {
+                    Kind = saved.Kind,
+                    Value = saved.Value,
+                    SelectedKeyUid = selected
+                };
+                storage.SaveCredential(updated);
+                credential = updated;
+            }
+            Keys = active;
+            SelectedKeyUid = selected;
+        }
+        catch (OperationCanceledException) when (!IsCurrent(operation.Version) || token.IsCancellationRequested) { }
+        catch (AccountException error) when (error.IsUnauthorized && IsCurrent(operation.Version))
+        {
+            RejectSession(error);
+        }
+        finally
+        {
+            End(operation.Version);
+        }
+    }
+
     /// <summary>Checks cached balance only; camera startup must not request billing data.</summary>
     public void EnsureSufficientCredits()
     {

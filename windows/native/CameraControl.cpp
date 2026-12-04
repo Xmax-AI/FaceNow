@@ -37,6 +37,7 @@ using Microsoft::WRL::ComPtr;
 namespace fs = std::filesystem;
 struct Failure { HRESULT code; std::string operation; };
 void Check(HRESULT result, const char* operation) { if (FAILED(result)) throw Failure{result, operation}; }
+#include "MicrophoneName.h"
 std::string Utf8(const std::wstring& text) {
     if (text.empty()) return {};
     int count = WideCharToMultiByte(CP_UTF8, 0, text.data(), (int)text.size(), nullptr, 0, nullptr, nullptr);
@@ -153,16 +154,16 @@ bool DeviceExists(const std::wstring& link, bool& nameCurrent, const wchar_t* ex
     }
     CoTaskMemFree(devices); return found;
 }
-void Status() {
+void Status(const wchar_t* cameraName) {
     auto path = InstalledSource(); auto link = DeviceLink();
     bool installed = !path.empty() && fs::is_regular_file(path);
     bool nameCurrent = false;
-    bool registered = !link.empty() && DeviceExists(link, nameCurrent);
+    bool registered = !link.empty() && DeviceExists(link, nameCurrent, cameraName);
     std::cout << "{\"installed\":" << (installed ? "true" : "false") << ",\"current\":" << (installed && IsCurrentSource(path) ? "true" : "false") << ",\"registered\":"
         << (registered ? "true" : "false") << ",\"nameCurrent\":" << (nameCurrent ? "true" : "false")
         << ",\"symbolicLink\":" << Json(link) << "}\n";
 }
-void Install() {
+void Install(bool) {
     auto destination = DeploySource();
     WriteString(HKEY_LOCAL_MACHINE, ClassKey, nullptr, destination.wstring());
     WriteString(HKEY_LOCAL_MACHINE, ClassKey, L"ThreadingModel", L"Both");
@@ -187,23 +188,25 @@ void RemoveCamera(const wchar_t* name) {
         result != HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
         Check(result, "remove virtual camera");
 }
-void Enable() {
+void Enable(const wchar_t* cameraName) {
     auto path = InstalledSource(); if (path.empty() || !fs::is_regular_file(path)) throw Failure{REGDB_E_CLASSNOTREG,"camera component not installed"};
-    auto camera = OpenCamera(CameraName); Check(camera->Start(nullptr), "register virtual camera");
+    auto camera = OpenCamera(cameraName); Check(camera->Start(nullptr), "register virtual camera");
     wchar_t* link = nullptr; UINT32 size = 0;
     Check(camera->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, &link, &size), "read camera symbolic link");
     std::wstring value(link); CoTaskMemFree(link); WriteString(HKEY_CURRENT_USER, UserKey, L"SymbolicLink", value);
     camera->Shutdown();
     // The friendly name is part of the Windows device identity. Publish the new link before retiring the old one.
+    RemoveCamera(cameraName == CameraName ? OverseasCameraName : CameraName);
     RemoveCamera(LegacyCameraName);
-    Status();
+    Status(cameraName);
 }
 void Remove() {
     RemoveCamera(CameraName);
+    RemoveCamera(OverseasCameraName);
     RemoveCamera(LegacyCameraName);
     auto code = RegDeleteKeyValueW(HKEY_CURRENT_USER, UserKey, L"SymbolicLink");
     if (code != ERROR_FILE_NOT_FOUND) Check(HRESULT_FROM_WIN32(code), "remove camera selection record");
-    Status();
+    Status(CameraName);
 }
 ComPtr<IMFMediaSource> LocalSource(const std::wstring& relayLink, bool lateLink) {
     static HMODULE module = LoadLibraryExW((Directory() / SourceFile).c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -298,10 +301,15 @@ int wmain(int argc, wchar_t** argv) {
         media = MFStartup(MF_VERSION); Check(media, "initialize Media Foundation");
 #endif
         std::wstring command = argc > 1 ? argv[1] : L"--status";
-        if (command == L"--install") Install();
-        else if (command == L"--enable") Enable();
+        bool overseas = argc > 2 && std::wstring_view(argv[argc - 1]) == L"--overseas";
+        if (overseas) --argc;
+        const auto* cameraName = overseas ? OverseasCameraName : CameraName;
+        if (command == L"--install") Install(overseas);
+        else if (command == L"--enable") Enable(cameraName);
         else if (command == L"--remove") Remove();
-        else if (command == L"--status") Status();
+        else if (command == L"--status") Status(cameraName);
+        else if (command == L"--name-microphone" && argc == 3)
+            SetMicrophoneName(argv[2], overseas ? OverseasMicrophoneName : MicrophoneName);
 #ifdef FACENOW_DIRECTSHOW_BACKEND
         else if (command == L"--remove-elevated") RemoveInstalledDirectShow();
 #else

@@ -39,11 +39,71 @@ final class VirtualMicrophoneOutput: @unchecked Sendable {
     /// Bounds retained packets before dispatching format conversion to the worker.
     private let pendingLock = NSLock()
 
-    /// The number of packets admitted to the worker queue, under the admission lock.
-    private var pendingCount = 0
+    /// The producer admitted to PCM playback, absent outside an active session.
+    private var admittedProducer: UUID?
 
-    /// Whether an admission drop requires a timeline reset, under the admission lock.
+    private struct Packet {
+        let data: Data
+        let sourceRate: Int
+        let channels: Int
+        let samplesPerChannel: Int
+        let presentation: TimeInterval
+        let sourceTime: TimeInterval?
+        let discontinuous: Bool
+    }
+
+    /// A bounded FIFO shared with the SDK callback. Only the worker consumes packets.
+    private var pending: [Packet] = []
+    private var lastPresentation: TimeInterval?
     private var lostPackets = false
+    private var resetsPendingTiming = false
+
+    /// One timer wakes the worker when the head enters the native buffer's 100 ms window.
+    private var packetTimer: DispatchSourceTimer?
+
+    /// Places consecutive PCM on the device clock once video provides the initial sync point.
+    struct PlaybackSchedule {
+        enum Placement {
+            case waitingForVideo
+            case queueFull
+            case scheduled(time: TimeInterval, rebuffered: Bool)
+        }
+
+        /// Small startup and underrun hold, measured beyond the last claimed render slice.
+        private let preroll: TimeInterval = 0.10
+
+        /// Bounds queued PCM ahead of the device read cursor.
+        private let maximumLead: TimeInterval = 0.30
+
+        private var nextTime: TimeInterval?
+
+        mutating func reset() { nextTime = nil }
+
+        mutating func place(
+            duration: TimeInterval,
+            now: TimeInterval,
+            renderedThrough: TimeInterval,
+            videoAnchor: TimeInterval?
+        ) -> Placement {
+            guard nextTime != nil || videoAnchor?.isFinite == true else { return .waitingForVideo }
+
+            let writableFrom = renderedThrough > 0 ? renderedThrough : now
+            let limit = writableFrom + maximumLead
+            let due: TimeInterval
+            let rebuffered: Bool
+            if let nextTime, nextTime >= writableFrom {
+                due = nextTime
+                rebuffered = false
+            } else {
+                let anchor = videoAnchor.flatMap { $0.isFinite ? $0 : nil } ?? writableFrom
+                due = nextTime != nil || anchor < writableFrom ? max(anchor, writableFrom + preroll) : anchor
+                rebuffered = nextTime != nil
+            }
+            guard due + duration <= limit + 0.000_001 else { return .queueFull }
+            nextTime = due + duration
+            return .scheduled(time: due, rebuffered: rebuffered)
+        }
+    }
 
     /// Aggregates admission and scheduling without retaining PCM in diagnostic output.
     private struct Statistics {
@@ -61,12 +121,12 @@ final class VirtualMicrophoneOutput: @unchecked Sendable {
         var overflow = 0
         /// Packets belonging to a stopped, disabled, or replaced producer.
         var inactive = 0
-        /// Packets without a current video-clock mapping.
-        var unmapped = 0
-        /// Packets whose playback deadline has expired.
         var late = 0
-        /// Packets whose playback deadline exceeds the scheduling window.
-        var future = 0
+        var seams = 0
+        /// Packets rejected because the playback queue is full.
+        var queueFull = 0
+        /// Times the device consumed the queue before another packet could be placed.
+        var rebuffered = 0
     }
 
     /// Uses the admission lock because SDK delivery and transport work update different counters.
@@ -99,8 +159,10 @@ final class VirtualMicrophoneOutput: @unchecked Sendable {
     /// Converts incoming PCM to the output format on the worker.
     private let converter = AudioPCMConverter()
 
-    /// The next queued playback time in host-clock seconds.
-    private var nextPresentationTime: TimeInterval?
+    /// The continuous playback schedule owned by the output worker.
+    private var playbackSchedule = PlaybackSchedule()
+    private var expectedSourceTime: TimeInterval?
+    private var pendingSeam = false
 
     /// The additional playback hold in seconds, independent of automatic timestamp placement.
     private var playbackDelay: TimeInterval = 0
@@ -162,7 +224,7 @@ final class VirtualMicrophoneOutput: @unchecked Sendable {
         worker.async { [self] in
             stopStatistics()
             stopUnit()
-            self.producer = producer
+            setProducer(producer)
             self.playbackDelay = playbackDelay.isFinite ? min(5, max(0, playbackDelay)) : 0
             prepareOutput()
         }
@@ -175,8 +237,11 @@ final class VirtualMicrophoneOutput: @unchecked Sendable {
     ) {
         worker.async { [self] in
             guard self.producer == producer else { return }
-            playbackDelay = delay.isFinite ? min(5, max(0, delay)) : 0
-            AudioTimelineBufferSetPlaybackDelay(ring, playbackDelay)
+            let delay = delay.isFinite ? min(5, max(0, delay)) : 0
+            guard playbackDelay != delay else { return }
+            playbackDelay = delay
+            resetPlayout()
+            drainPackets()
         }
     }
 
@@ -196,7 +261,9 @@ final class VirtualMicrophoneOutput: @unchecked Sendable {
         _ enabled: Bool
     ) {
         worker.async { [self] in
+            guard self.enabled != enabled else { return }
             self.enabled = enabled
+            setProducer(producer)
             if enabled {
                 prepareOutput()
             } else {
@@ -206,7 +273,7 @@ final class VirtualMicrophoneOutput: @unchecked Sendable {
         }
     }
 
-    /// Copies owned PCM through a bounded queue; stale lifecycle or excessively late packets are dropped.
+    /// Copies owned PCM through a bounded queue and schedules it on the current device clock.
     func submit(
         data: Data,
         sourceRate: Int,
@@ -214,82 +281,155 @@ final class VirtualMicrophoneOutput: @unchecked Sendable {
         samplesPerChannel: Int,
         producer: UUID,
         discontinuous: Bool,
-        presentationTime: TimeInterval?
+        presentationTime: TimeInterval?,
+        sourceTime: TimeInterval? = nil
     ) {
         let valid =
             (8_000...192_000).contains(sourceRate) && (1...2).contains(channels)
-            && (1...19_200).contains(samplesPerChannel) && data.count == samplesPerChannel * channels * 2
+            && samplesPerChannel > 0 && samplesPerChannel <= sourceRate / 10
+            && data.count == samplesPerChannel * channels * 2
+        let now = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+        let presentation = presentationTime.flatMap { $0.isFinite ? $0 : nil } ?? now + 0.08
         pendingLock.lock()
+        guard admittedProducer == producer else {
+            pendingLock.unlock()
+            return
+        }
         statistics.received += 1
         guard valid else {
             statistics.invalid += 1
             pendingLock.unlock()
             return
         }
-        guard pendingCount < 8 else {
-            lostPackets = true
-            statistics.overflow += 1
+        var signal = pending.isEmpty
+        if let lastPresentation, presentation < lastPresentation, discontinuous {
+            clearPackets()
+            resetsPendingTiming = true
+            signal = true
+        }
+        if let lastPresentation, presentation <= lastPresentation {
+            statistics.invalid += 1
             pendingLock.unlock()
             return
         }
-        let resetsTimeline = discontinuous || lostPackets
-        lostPackets = false
-        pendingCount += 1
+        if pending.count >= 1024 {
+            pending.removeFirst()
+            lostPackets = true
+            statistics.overflow += 1
+        }
+        pending.append(Packet(
+            data: data, sourceRate: sourceRate, channels: channels, samplesPerChannel: samplesPerChannel,
+            presentation: presentation, sourceTime: sourceTime, discontinuous: discontinuous
+        ))
+        lastPresentation = presentation
         pendingLock.unlock()
-        worker.async { [self] in
-            defer {
-                pendingLock.lock()
-                pendingCount -= 1
-                pendingLock.unlock()
-            }
-            guard self.producer == producer, enabled else {
-                record { $0.inactive += 1 }
-                return
-            }
-            guard let presentationTime, presentationTime.isFinite else {
-                record { $0.unmapped += 1 }
-                return
-            }
+        if signal { worker.async { [self] in drainPackets() } }
+    }
+
+    /// Invalidates both queued PCM and rendered history on a shared-clock epoch change.
+    func resetTiming(
+        producer: UUID
+    ) {
+        pendingLock.withLock {
+            guard admittedProducer == producer else { return }
+            clearPackets()
+            resetsPendingTiming = true
+        }
+        worker.async { [self] in drainPackets() }
+    }
+
+    /// Applies the Windows ingress window before converting packets into the native output buffer.
+    private func drainPackets() {
+        guard let packetTimer, enabled, producer != nil else { return }
+        while true {
             let now = AVAudioTime.seconds(forHostTime: mach_absolute_time())
-            guard presentationTime >= now - 0.08 else {
-                record { $0.late += 1 }
+            pendingLock.lock()
+            if resetsPendingTiming {
+                resetsPendingTiming = false
+                pendingLock.unlock()
+                resetPlayout()
+                continue
+            }
+            guard let head = pending.first else {
+                pendingLock.unlock()
+                packetTimer.schedule(deadline: .distantFuture)
                 return
             }
-            guard presentationTime <= now + 0.15 else {
-                record { $0.future += 1 }
+            let remaining = head.presentation + playbackDelay - now
+            if remaining > 0.1 {
+                pendingLock.unlock()
+                packetTimer.schedule(deadline: .now() + .milliseconds(Int(ceil((remaining - 0.1) * 1000))))
                 return
             }
+            let packet = pending.removeFirst()
+            if remaining < -0.25 {
+                lostPackets = true
+                statistics.late += 1
+                pendingLock.unlock()
+                continue
+            }
+            let discontinuous = packet.discontinuous || lostPackets
+            lostPackets = false
+            pendingLock.unlock()
             do {
-                try startUnitIfNeeded()
-                guard let ring else { return }
-                if resetsTimeline {
-                    AudioTimelineBufferReset(ring)
-                    nextPresentationTime = nil
-                    converter.reset()
-                }
-                let output = try converter.convert(
-                    data: data,
-                    sourceRate: sourceRate,
-                    channels: channels,
-                    samplesPerChannel: samplesPerChannel,
-                    outputRate: sampleRate
-                )
-                guard output.frameLength > 0, let samples = output.floatChannelData?[0] else { return }
-                // The driver's read side adds 512 frames. Preserve contiguous sample placement across packets.
-                let target = presentationTime - 512 / sampleRate
-                let due = nextPresentationTime.flatMap { abs($0 - target) < 0.003 ? $0 : nil } ?? target
-                AudioTimelineBufferSchedule(ring, due, samples, output.frameLength)
-                nextPresentationTime = due + Double(output.frameLength) / sampleRate
-                var peak: Float = 0
-                for index in 0..<(Int(output.frameLength) * 2) { peak = max(peak, abs(samples[index])) }
-                record {
-                    $0.scheduled += 1
-                    $0.frames += Int(output.frameLength)
-                    $0.peak = max($0.peak, peak)
-                }
+                try play(packet, discontinuous: discontinuous)
             } catch {
                 failOutput(error)
+                return
             }
+        }
+    }
+
+    private func play(
+        _ packet: Packet,
+        discontinuous: Bool
+    ) throws {
+        try startUnitIfNeeded()
+        guard let ring else { return }
+        let sourceTime = packet.sourceTime.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        let timestampGap = sourceTime.flatMap { time in
+            expectedSourceTime.map { abs(time - $0) > 0.002 }
+        } ?? false
+        expectedSourceTime = sourceTime.map { $0 + Double(packet.samplesPerChannel) / Double(packet.sourceRate) }
+        if discontinuous || timestampGap {
+            pendingSeam = true
+            converter.reset()
+        }
+        let output = try converter.convert(
+            data: packet.data,
+            sourceRate: packet.sourceRate,
+            channels: packet.channels,
+            samplesPerChannel: packet.samplesPerChannel,
+            outputRate: sampleRate
+        )
+        guard output.frameLength > 0, let samples = output.floatChannelData?[0] else { return }
+        guard !pendingLock.withLock({ resetsPendingTiming }) else { return }
+        // The virtual driver's capture side adds 512 frames of loopback latency.
+        let placement = playbackSchedule.place(
+            duration: Double(output.frameLength) / sampleRate,
+            now: AVAudioTime.seconds(forHostTime: mach_absolute_time()),
+            renderedThrough: AudioTimelineBufferRenderedThrough(ring),
+            videoAnchor: packet.presentation + playbackDelay - 512 / sampleRate
+        )
+        switch placement {
+        case .waitingForVideo:
+            return
+        case .queueFull:
+            pendingSeam = true
+            record { $0.queueFull += 1 }
+            return
+        case .scheduled(let time, let rebuffered):
+            AudioTimelineBufferSchedulePacket(ring, time, samples, output.frameLength, pendingSeam)
+            if pendingSeam { record { $0.seams += 1 } }
+            pendingSeam = false
+            if rebuffered { record { $0.rebuffered += 1 } }
+        }
+        var peak: Float = 0
+        for index in 0..<(Int(output.frameLength) * 2) { peak = max(peak, abs(samples[index])) }
+        record {
+            $0.scheduled += 1
+            $0.frames += Int(output.frameLength)
+            $0.peak = max($0.peak, peak)
         }
     }
 
@@ -299,10 +439,37 @@ final class VirtualMicrophoneOutput: @unchecked Sendable {
             worker.async { [self] in
                 stopStatistics()
                 stopUnit()
-                producer = nil
+                setProducer(nil)
                 continuation.resume()
             }
         }
+    }
+
+    /// Changes the worker-owned session and publishes admission to the SDK callback.
+    private func setProducer(
+        _ producer: UUID?
+    ) {
+        self.producer = producer
+        pendingLock.lock()
+        admittedProducer = enabled ? producer : nil
+        clearPackets()
+        resetsPendingTiming = false
+        pendingLock.unlock()
+    }
+
+    /// Called with the admission lock held.
+    private func clearPackets() {
+        pending.removeAll(keepingCapacity: true)
+        lastPresentation = nil
+        lostPackets = false
+    }
+
+    private func resetPlayout() {
+        AudioTimelineBufferReset(ring)
+        converter.reset()
+        playbackSchedule.reset()
+        expectedSourceTime = nil
+        pendingSeam = false
     }
 
     /// Opens the enabled session's endpoint before the first PCM packet, leaving idle samples silent.
@@ -310,6 +477,13 @@ final class VirtualMicrophoneOutput: @unchecked Sendable {
         guard enabled, producer != nil else { return }
         do {
             try startUnitIfNeeded()
+            if packetTimer == nil {
+                let timer = DispatchSource.makeTimerSource(queue: worker)
+                timer.schedule(deadline: .distantFuture)
+                timer.setEventHandler { [weak self] in self?.drainPackets() }
+                packetTimer = timer
+                timer.resume()
+            }
             guard statisticsTimer == nil else { return }
             let timer = DispatchSource.makeTimerSource(queue: worker)
             timer.schedule(deadline: .now() + 5, repeating: 5)
@@ -336,13 +510,16 @@ final class VirtualMicrophoneOutput: @unchecked Sendable {
         let values = statistics
         statistics = Statistics()
         pendingLock.unlock()
+        let clippedSamples = AudioTimelineBufferTakeClippedSamples(ring)
         logger.notice(
-            "Virtual microphone packets: received=\(values.received), scheduled=\(values.scheduled), frames=\(values.frames), peak=\(values.peak), unmapped=\(values.unmapped), late=\(values.late), future=\(values.future), invalid=\(values.invalid), overflow=\(values.overflow), inactive=\(values.inactive), running=\(self.unit != nil)"
+            "Virtual microphone packets: received=\(values.received), scheduled=\(values.scheduled), frames=\(values.frames), peak=\(values.peak), gain=\(self.outputGain), clippedSamples=\(clippedSamples), late=\(values.late), seams=\(values.seams), queueFull=\(values.queueFull), rebuffered=\(values.rebuffered), invalid=\(values.invalid), overflow=\(values.overflow), inactive=\(values.inactive), running=\(self.unit != nil)"
         )
     }
 
     /// Flushes the final interval before session replacement or explicit disablement.
     private func stopStatistics() {
+        packetTimer?.cancel()
+        packetTimer = nil
         guard let timer = statisticsTimer else { return }
         timer.cancel()
         statisticsTimer = nil
@@ -436,8 +613,8 @@ final class VirtualMicrophoneOutput: @unchecked Sendable {
             )
             guard let ring = AudioTimelineBufferCreate(sampleRate) else { throw OutputError.format }
             self.ring = ring
+            AudioTimelineBufferEnableSeamSmoothing(ring)
             AudioTimelineBufferSetOutputGain(ring, outputGain)
-            AudioTimelineBufferSetPlaybackDelay(ring, playbackDelay)
             var callback = AURenderCallbackStruct(
                 inputProc: AudioTimelineBufferRender,
                 inputProcRefCon: UnsafeMutableRawPointer(ring)
@@ -473,7 +650,9 @@ final class VirtualMicrophoneOutput: @unchecked Sendable {
         if let ring { AudioTimelineBufferDestroy(ring) }
         ring = nil
         converter.reset()
-        nextPresentationTime = nil
+        playbackSchedule.reset()
+        expectedSourceTime = nil
+        pendingSeam = false
         onStatus?(.success(false))
     }
 

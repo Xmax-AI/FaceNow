@@ -3,6 +3,9 @@
 //  FaceNow
 //
 
+using FaceNow.Core.User;
+using Xmax.SDK;
+
 namespace FaceNow.Windows.Studio.ViewModels;
 
 internal sealed partial class MainViewModel
@@ -123,7 +126,12 @@ internal sealed partial class MainViewModel
         catch (Exception failure)
         {
             if (!cancellation.IsCancellationRequested)
-                ReportError(failure);
+            {
+                if (failure is XmaxException { ApiCode: GenerationFailure.RejectedApiKeyCode })
+                    await RefreshRejectedGenerationKeyAsync(key, cancellation.Token);
+                if (!cancellation.IsCancellationRequested)
+                    ReportError(failure);
+            }
         }
         finally
         {

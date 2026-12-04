@@ -26,7 +26,10 @@ public sealed partial class MainWindow
             Check(keyButton.Text == "****************", "The header exposes part of the API Key.");
             await SaveScreenshotAsync("aligned-home-controls", homeControls);
             await SaveScreenshotAsync("open-source-footer", (FrameworkElement)footer.Children[0]);
-            Check(modelButton.Visibility == Visibility.Collapsed, "The model selector must remain hidden.");
+            Check(modelButton.Visibility == Visibility.Visible && modelButton.Text == "X2.1",
+                "The model selector must show X2.1 by default.");
+            Check(homeControls.Children.SequenceEqual(new UIElement[] { homeVirtualCamera, modelButton, keyButton }),
+                "The preview toolbar must show virtual devices, model, then API Key.");
             var camera = cameraButton.TransformToVisual(landingStage).TransformPoint(default);
             var microphone = homeMicrophone.TransformToVisual(landingStage).TransformPoint(default);
             var start = StartButton.TransformToVisual(landingStage).TransformPoint(default);
@@ -46,7 +49,13 @@ public sealed partial class MainWindow
             Check(Model.SelectedFormat == new RealtimeVideoFormat(1080, 1920) && localVideoView.ContentMode == VideoContentMode.Fit &&
                 resultVideoView.ContentMode == VideoContentMode.Fit &&
                 ratios.Count(ratio => ratio.IsChecked == true) == 1, "Selecting portrait must set the camera format and fit the preview.");
+            Model.SelectModel(RealtimeModel.X2_1Flash);
+            Check(modelButton.Text == "X2.1 Flash" && Model.SelectedFormat == new RealtimeVideoFormat(704, 1280) &&
+                ratios[1].IsChecked == true, "Switching to Flash must retain the selected portrait aspect ratio.");
             ratios[0].IsChecked = true;
+            Check(Model.SelectedFormat == new RealtimeVideoFormat(1280, 704) && localVideoView.ContentMode == VideoContentMode.Fill &&
+                resultVideoView.ContentMode == VideoContentMode.Fill, "The Flash landscape preset must fill the preview.");
+            Model.SelectModel(RealtimeModel.X2_1);
             Check(Model.SelectedFormat == new RealtimeVideoFormat(1920, 1080) && localVideoView.ContentMode == VideoContentMode.Fill &&
                 resultVideoView.ContentMode == VideoContentMode.Fill,
                 "Selecting landscape must restore the widescreen camera format.");

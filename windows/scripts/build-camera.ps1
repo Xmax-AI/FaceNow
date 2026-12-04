@@ -13,6 +13,7 @@ if ($Architectures -contains 'x64') {
         throw 'Pass -DirectShowBaseClasses pointing to the Microsoft DirectShow BaseClasses source directory with its MIT LICENSE. See native/DirectShow/README.md.'
     }
     & "$PSScriptRoot/build-directshow-prototype.ps1" -Production -BaseClasses $DirectShowBaseClasses -VisualStudio $VisualStudio -BuildRoot (Join-Path $BuildRoot 'directshow-x64')
+    & "$PSScriptRoot/camera-build-manifest.ps1" -CameraBuildRoot $BuildRoot -Architectures directshow-x64 -Record
 }
 $devcmd = Join-Path $VisualStudio 'Common7/Tools/VsDevCmd.bat'
 if (!(Test-Path $devcmd)) { throw 'Pass -VisualStudio with Desktop C++ and ARM64 tools installed.' }
@@ -31,7 +32,7 @@ foreach ($arch in $Architectures) {
         '@if errorlevel 1 exit /b 1',
         "cl $flags $includes /LD $($files -join ' ') CameraPlaceholder.res /link /DEF:`"$source/VirtualCameraMediaSource.def`" /OUT:FaceNow.CameraSource.dll mf.lib mfplat.lib mfuuid.lib mfsensorgroup.lib windowsapp.lib ole32.lib advapi32.lib crypt32.lib cfgmgr32.lib windowscodecs.lib",
         '@if errorlevel 1 exit /b 1',
-        "cl $flags /I`"$repo/native`" `"$repo/native/CameraControl.cpp`" /link /OUT:FaceNow.CameraControl.exe mf.lib mfplat.lib mfuuid.lib mfreadwrite.lib mfsensorgroup.lib ole32.lib advapi32.lib shell32.lib crypt32.lib cfgmgr32.lib",
+        "cl $flags /I`"$repo/native`" `"$repo/native/CameraControl.cpp`" /link /OUT:FaceNow.CameraControl.exe mf.lib mfplat.lib mfuuid.lib mfreadwrite.lib mfsensorgroup.lib ole32.lib advapi32.lib shell32.lib crypt32.lib cfgmgr32.lib propsys.lib",
         '@if errorlevel 1 exit /b 1',
         "cl $flags `"$repo/native/tests/CenterFillTests.cpp`" /link /OUT:FaceNow.FrameScalingTests.exe",
         '@if errorlevel 1 exit /b 1',
@@ -44,5 +45,6 @@ foreach ($arch in $Architectures) {
     [IO.File]::WriteAllLines($batch, $commands, [Text.Encoding]::Default)
     & cmd.exe /c $batch
     if ($LASTEXITCODE -ne 0) { throw "Native camera build failed ($arch)." }
+    & "$PSScriptRoot/camera-build-manifest.ps1" -CameraBuildRoot $BuildRoot -Architectures $arch -Record
     Write-Output "Built FaceNow camera ($arch): $out"
 }

@@ -42,4 +42,14 @@ public struct VideoFormat: Sendable {
         self.frameRate = frameRate
         self.pixelFormat = pixelFormat
     }
+
+    /// Recognizes 16:9 and the 20:11 pixel ratio of the SDK's Flash landscape 16:9 preset.
+    static func isLandscape16By9(
+        width: Int,
+        height: Int
+    ) -> Bool {
+        guard width > 0, height > 0 else { return false }
+        let ratio = Double(width) / Double(height)
+        return ratio == 16.0 / 9.0 || ratio == 20.0 / 11.0
+    }
 }

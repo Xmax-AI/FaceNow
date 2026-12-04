@@ -17,6 +17,15 @@ internal static class CaptureDeviceSelectionStore
 
     private const string CameraId = "CameraId";
     private const string MicrophoneId = "MicrophoneId";
+    private const string Model = "GenerationModel";
+
+    internal static RealtimeModel LoadModel() =>
+        Enum.TryParse<RealtimeModel>(Load(Model), out var value) && Enum.IsDefined(value)
+            ? value : RealtimeModel.X2_1;
+
+    internal static void SaveModel(
+        RealtimeModel value
+    ) => Save(Model, value.ToString());
 
     internal static string? LoadCamera() => Load(CameraId);
 

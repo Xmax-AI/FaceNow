@@ -3,6 +3,7 @@
 //  FaceNow
 //
 
+using FaceNow.Core.Product;
 using FaceNow.Core.VirtualCamera;
 using FaceNow.Windows.Studio.ViewModels;
 using Microsoft.UI.Xaml;
@@ -84,6 +85,16 @@ public sealed partial class MainWindow
 
     private async Task VerifyVirtualMicrophoneSetupAsync()
     {
+        string preferredName = ProductProfile.Current.IsOverseas
+            ? "FaceNow Virtual Microphone" : "FaceNow 虚拟麦克风";
+        const string driverSuffix = " (VB-Audio Virtual Cable)";
+        string currentName = "XLive Studio" + driverSuffix;
+        var instructions = GetMicrophoneInstructions(currentName);
+        Check(instructions.Contains(currentName, StringComparison.Ordinal) &&
+            instructions.Contains(preferredName, StringComparison.Ordinal),
+            "The microphone must identify the current Windows device and explain its FaceNow name.");
+        Check(!GetMicrophoneInstructions(preferredName + driverSuffix).Contains("\n\n", StringComparison.Ordinal),
+            "The branded Windows device must not prompt the user to rename it.");
         var panel = BuildVirtualDevicesPanel(new(
             CameraOutputState.Stopped,
             "",

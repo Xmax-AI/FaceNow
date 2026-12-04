@@ -9,7 +9,7 @@ using FaceNow.Core.Product;
 
 namespace FaceNow.Windows.Media;
 
-/// <summary>Fills the selected output canvas with the generated frame before adding branding.</summary>
+/// <summary>Fits the generated frame to the selected output canvas before adding branding.</summary>
 internal sealed class FrameCompositor(
     int width,
     int height

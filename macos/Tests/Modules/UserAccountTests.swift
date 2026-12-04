@@ -567,6 +567,77 @@ final class UserAccountTests: XCTestCase {
         )
     }
 
+    func testRejectedGenerationKeyRefreshSelectsAnotherKeyAndCoalescesConcurrentFailures() async throws {
+        let context = makeContext(routes: [
+            "/baas/api/user/info": #"{"success":true,"code":200,"data":{"uid":"user"}}"#,
+            "/baas/api/user/apikey/list": keysResponse,
+        ], delay: 0.08)
+        defer { context.cleanup() }
+        context.store.value = "test-session"
+        await context.account.restore()
+        XCTAssertEqual(context.account.apiKey, "key-first")
+        let started = expectation(description: "Refresh issued a new key-list request")
+        var refreshes = 0
+        let observation = context.account.$isLoadingKeys.dropFirst().filter { $0 }.sink { _ in
+            refreshes += 1
+            if refreshes == 1 { started.fulfill() }
+        }
+        defer { observation.cancel() }
+
+        let refresh = _Concurrency.Task { await context.account.refreshGenerationAPIKey(afterRejecting: "key-first") }
+        await fulfillment(of: [started], timeout: 2)
+        await context.account.refreshGenerationAPIKey(afterRejecting: "key-first")
+        await refresh.value
+        await context.account.refreshGenerationAPIKey(afterRejecting: "key-first")
+
+        XCTAssertEqual(refreshes, 1)
+        XCTAssertEqual(context.account.apiKey, "key-second")
+        XCTAssertEqual(context.defaults.string(forKey: "xmax.camera.apiKey"), "key-second")
+        XCTAssertEqual(context.store.value, "test-session")
+    }
+
+    func testRejectedGenerationKeyRefreshKeepsTheOnlyActiveKeyAndLoginCredential() async throws {
+        let context = makeContext(routes: [
+            "/baas/api/user/apikey/list": activeAPIKeyResponse,
+            "/baas/api/user/info": apiKeyProfileResponse,
+        ])
+        defer { context.cleanup() }
+        try await context.account.signIn(apiKey: activeAPIKey)
+        var refreshes = 0
+        let observation = context.account.$isLoadingKeys.dropFirst().filter { $0 }.sink { _ in refreshes += 1 }
+        defer { observation.cancel() }
+
+        await context.account.refreshGenerationAPIKey(afterRejecting: activeAPIKey)
+
+        XCTAssertEqual(refreshes, 1)
+        XCTAssertEqual(context.account.apiKey, activeAPIKey)
+        XCTAssertEqual(context.store.value, activeAPIKey)
+        XCTAssertTrue(context.account.hasVerifiedSession)
+    }
+
+    func testLateRejectedGenerationKeyRefreshCannotRestoreSignedOutCredentials() async throws {
+        let context = makeContext(routes: [
+            "/baas/api/user/apikey/list": activeAPIKeyResponse,
+            "/baas/api/user/info": apiKeyProfileResponse,
+        ], delay: 0.08)
+        defer { context.cleanup() }
+        try await context.account.signIn(apiKey: activeAPIKey)
+        let key = activeAPIKey
+        let started = expectation(description: "Key refresh started")
+        let observation = context.account.$isLoadingKeys.dropFirst().filter { $0 }.sink { _ in started.fulfill() }
+        defer { observation.cancel() }
+
+        let refresh = _Concurrency.Task { await context.account.refreshGenerationAPIKey(afterRejecting: key) }
+        await fulfillment(of: [started], timeout: 2)
+        try await context.account.signOut()
+        await refresh.value
+
+        XCTAssertTrue(context.account.keys.isEmpty)
+        XCTAssertFalse(context.account.hasAPIKey)
+        XCTAssertFalse(context.account.hasVerifiedSession)
+        XCTAssertNil(context.store.value)
+    }
+
     func testTemporaryServiceFailurePreservesTheSessionForRetry() async {
         let context = makeContext(routes: [
             "/baas/api/user/info": #"{"success":false,"code":503,"message":"Try later","data":null}"#

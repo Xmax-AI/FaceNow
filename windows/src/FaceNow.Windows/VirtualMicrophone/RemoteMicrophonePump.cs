@@ -51,19 +51,22 @@ internal sealed class RemoteMicrophonePump : IAsyncDisposable
     )
     {
         VbCablePlayback? playback = null;
+        StreamingMicrophoneConverter? converter = null;
         bool audible = false;
         long packets = 0;
+        int? playbackEpoch = null;
+        long playbackDelay = 0;
+        double? expectedSourceTime = null;
         try
         {
-            while (await frames.ReadAsync(lifetime.Token) is { } frame)
+            while (await frames.ReadAsync(lifetime.Token, MicrophonePlayoutBuffer.ReadAheadMilliseconds) is { } frame)
             {
                 using var packet = frame.Packet;
                 if (lifetime.IsCancellationRequested)
                     break;
-                // The SDK configures the result observer for 48 kHz mono PCM16.
-                if (packet.SampleRate != VbCablePlayback.SampleRate || packet.Channels != 1 || packet.SamplesPerChannel is 0 or > 4800)
-                    throw new InvalidDataException("Unexpected SDK audio format.");
-                int count = (int)packet.SamplesPerChannel * 2;
+                int count = StreamingMicrophoneConverter.PacketByteCount(
+                    packet.SampleRate, packet.Channels, packet.SamplesPerChannel
+                );
                 byte[] pcm = ArrayPool<byte>.Shared.Rent(count);
                 try
                 {
@@ -76,9 +79,26 @@ internal sealed class RemoteMicrophonePump : IAsyncDisposable
                     if (!frames.IsCurrent(frame.Epoch))
                         continue;
                     playback ??= new(error => frames.Complete(error));
-                    playback.Write(pcm, count, frame.Discontinuous);
+                    converter ??= new(playback.Format.SampleRate, playback.Format.Channels);
+                    bool resetTimeline = playbackEpoch != frame.Epoch || playbackDelay != frame.Delay;
+                    double? sourceTime = packet.PresentationTime.Seconds;
+                    if (sourceTime is not > 0 || !double.IsFinite(sourceTime.Value))
+                        sourceTime = null;
+                    bool timestampGap = !resetTimeline && sourceTime is double time &&
+                        expectedSourceTime is double expected && Math.Abs(time - expected) > 0.002;
+                    var (converted, discontinuous) = converter.Convert(
+                        new(pcm, 0, count), packet.SampleRate, packet.Channels, resetTimeline || frame.Discontinuous || timestampGap
+                    );
+                    if (!frames.IsCurrent(frame.Epoch))
+                        continue;
+
+                    playbackEpoch = frame.Epoch;
+                    playbackDelay = frame.Delay;
+                    expectedSourceTime = sourceTime + packet.SamplesPerChannel / (double)packet.SampleRate;
+                    if (!playback.Write(converted, frame.Presentation, resetTimeline, discontinuous))
+                        continue;
                     packets++;
-                    if (!audible && IsAudible(pcm.AsSpan(0, count)))
+                    if (!audible && IsAudible(converted.AsSpan()))
                     {
                         audible = true;
                         CameraDiagnostics.Write("Virtual microphone: generated PCM reached VB-CABLE.");
@@ -99,9 +119,13 @@ internal sealed class RemoteMicrophonePump : IAsyncDisposable
         finally
         {
             frames.Complete();
-            playback?.Dispose();
-            if (packets > 0)
+            if (playback is not null)
+            {
+                playback.Dispose();
+                var (rebuffered, seams, dropped) = playback.Diagnostics;
                 CameraDiagnostics.Write($"Virtual microphone stopped; packets={packets}; audible={audible}.");
+                CameraDiagnostics.Write($"Virtual microphone playout; rebuffered={rebuffered}; seams={seams}; dropped={dropped}.");
+            }
         }
     }
 

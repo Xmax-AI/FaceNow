@@ -147,11 +147,36 @@ final class HomeViewController: NSViewController {
         return view
     }()
 
-    /// The home-only row containing camera setup and user preferences.
+    /// The home-only row containing model selection and virtual devices.
     private lazy var homeControls: Canvas = {
         let view = Canvas()
         return view
     }()
+
+    /// Selects the SDK model used when starting the next generation session.
+    private lazy var modelPicker: ToolbarButton = {
+        let title = generationRepo.model.displayName
+        let view = ToolbarButton(
+            content: .text(title),
+            role: .menu
+        )
+        view.toolTip = HomeStrings.generationModel
+        view.setAccessibilityLabel(HomeStrings.generationModel)
+        view.setAccessibilityValue(title)
+        view.onClick = { [weak self] in self?.showModelMenu() }
+        return view
+    }()
+
+    /// Keeps the home controls on one toolbar row as the selected model name changes.
+    private var homeControlsWidth: CGFloat {
+        modelPicker.preferredWidth + ToolbarControlMetrics.spacing + cameraControls.preferredWidth
+    }
+
+    /// Blocks model changes while capture starts, runs, or stops.
+    private var canSelectModel: Bool {
+        !viewModel.needsLogin && !isShuttingDown && cameraStartTask == nil
+            && !generationRepo.settingsLocked && !generationRepo.isClosing
+    }
 
     /// The camera selection and extension-setup entry points.
     private lazy var cameraControls: HomeCameraControlsView = {
@@ -195,9 +220,9 @@ final class HomeViewController: NSViewController {
     /// The initial camera-start experience owned by FNOnboarding.
     private lazy var landing: OnboardingLandingView = {
         let view = OnboardingLandingView()
-        view.onStart = { [weak self] preset, reference, rotation in
+        view.onStart = { [weak self] videoFormat, reference, rotation in
             self?.startCamera(
-                preset: preset,
+                videoFormat: videoFormat,
                 reference: reference,
                 rotation: rotation
             )
@@ -291,7 +316,7 @@ final class HomeViewController: NSViewController {
         ].forEach(
             header.addSubview
         )
-        homeControls.addSubview(cameraControls)
+        [cameraControls, modelPicker].forEach(homeControls.addSubview)
         configureLayout()
 
         userRepo.objectWillChange.sink { [weak self] in self?.scheduleRender() }.store(in: &observations)
@@ -382,9 +407,43 @@ final class HomeViewController: NSViewController {
         }
     }
 
+    /// Presents the SDK models in a native menu with the current selection checked.
+    private func showModelMenu() {
+        guard canSelectModel else { return }
+        let menu = NSMenu(title: HomeStrings.generationModel)
+        menu.minimumWidth = modelPicker.bounds.width
+        for model in RealtimeModel.allCases {
+            let item = NSMenuItem(
+                title: model.displayName,
+                action: #selector(selectModel(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = model.rawValue
+            item.state = model == generationRepo.model ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(
+            positioning: nil,
+            at: NSPoint(x: 0, y: modelPicker.bounds.maxY + 4),
+            in: modelPicker
+        )
+    }
+
+    /// Commits an explicit model choice before the next input can start the camera.
+    @objc private func selectModel(
+        _ item: NSMenuItem
+    ) {
+        guard canSelectModel, let id = item.representedObject as? String,
+            let model = RealtimeModel(rawValue: id), generationRepo.model != model
+        else { return }
+        generationRepo.selectModel(model)
+        render()
+    }
+
     /// Checks permission and the cached balance without requesting credits during camera startup.
     private func startCamera(
-        preset: RealtimeCameraFormat,
+        videoFormat: RealtimeVideoFormat,
         reference: GenerationReference,
         rotation: CameraRotation
     ) {
@@ -410,7 +469,7 @@ final class HomeViewController: NSViewController {
                 self.onboardingPage == nil
             else { return }
             await self.viewModel.startCamera(
-                preset: preset,
+                videoFormat: videoFormat,
                 reference: reference,
                 rotation: rotation,
                 requestedAt: requestedAt
@@ -437,8 +496,17 @@ final class HomeViewController: NSViewController {
         let cameraWarning = cameraStatusModel.presentation
         let cameraWarningChanged = cameraWarning != displayedCameraWarning
         displayedCameraWarning = cameraWarning
-        let previousCameraWidth = cameraControls.preferredWidth
+        let previousHomeControlsWidth = homeControlsWidth
         let previousUserWidth = userView.preferredWidth(controlHeight: homeControls.bounds.height)
+        let model = generationRepo.model
+        let modelContent = ToolbarButton.Content.text(model.displayName)
+        if modelPicker.content != modelContent {
+            modelPicker.content = modelContent
+            modelPicker.setAccessibilityLabel(HomeStrings.generationModel)
+            modelPicker.setAccessibilityValue(model.displayName)
+        }
+        modelPicker.isEnabled = canSelectModel
+        landing.updateCameraModel(model)
         userView.showsAvatar = !active
         userView.update()
         toolbar.update()
@@ -451,7 +519,7 @@ final class HomeViewController: NSViewController {
         workspace.update(resetReferenceScroll: pageChanged)
         let needsPageLayout =
             pageChanged
-            || previousCameraWidth != cameraControls.preferredWidth
+            || previousHomeControlsWidth != homeControlsWidth
             || cameraWarningChanged
             || previousUserWidth != userView.preferredWidth(controlHeight: homeControls.bounds.height)
             || displayedError != currentErrorMessage
@@ -1002,10 +1070,17 @@ final class HomeViewController: NSViewController {
         homeControls.snp.makeConstraints { make in
             make.trailing.equalTo(userView.snp.leading).offset(-ToolbarControlMetrics.spacing)
             make.centerY.equalTo(logo)
-            make.width.equalTo(cameraControls.preferredWidth)
+            make.width.equalTo(homeControlsWidth)
             make.height.equalTo(36)
         }
-        cameraControls.snp.makeConstraints { make in make.edges.equalToSuperview() }
+        cameraControls.snp.makeConstraints { make in
+            make.leading.top.bottom.equalToSuperview()
+        }
+        modelPicker.snp.makeConstraints { make in
+            make.leading.equalTo(cameraControls.snp.trailing).offset(ToolbarControlMetrics.spacing)
+            make.trailing.top.bottom.equalToSuperview()
+            make.width.equalTo(modelPicker.preferredWidth)
+        }
         toolbar.statisticsControl.snp.makeConstraints { make in
             make.trailing.equalTo(toolbar.interpolationControl.snp.leading).offset(-ToolbarControlMetrics.spacing)
             make.centerY.equalTo(logo)
@@ -1045,14 +1120,15 @@ final class HomeViewController: NSViewController {
         guard width > 0, height > 0 else { return }
         let active = generationRepo.sessionActive
         let controlHeight = ToolbarControlMetrics.compactHeight
-        let cameraWidth = cameraControls.preferredWidth
+        let homeWidth = homeControlsWidth
+        let modelWidth = modelPicker.preferredWidth
         let userWidth = userView.preferredWidth(controlHeight: controlHeight)
         let toolbarWidth = toolbar.preferredWidth
         let interpolationWidth = toolbar.interpolationControl.preferredWidth
         let beautyWidth = toolbar.beautyControl.preferredWidth
         let translationWidth = toolbar.translationControl.preferredWidth
         let signature =
-            "\(width)|\(height)|\(active)|\(cameraWidth)|\(userWidth)|\(toolbarWidth)|\(interpolationWidth)|\(beautyWidth)|\(translationWidth)|\(displayedError ?? "")|\(displayedCameraWarning?.message ?? "")|\(displayedCameraWarning?.buttonTitle ?? "")"
+            "\(width)|\(height)|\(active)|\(homeWidth)|\(modelWidth)|\(userWidth)|\(toolbarWidth)|\(interpolationWidth)|\(beautyWidth)|\(translationWidth)|\(displayedError ?? "")|\(displayedCameraWarning?.message ?? "")|\(displayedCameraWarning?.buttonTitle ?? "")"
         guard signature != layoutSignature else { return }
         layoutSignature = signature
         let contentWidth = max(0, width - 56)
@@ -1086,9 +1162,10 @@ final class HomeViewController: NSViewController {
             make.height.equalTo(controlHeight)
         }
         homeControls.snp.updateConstraints { make in
-            make.width.equalTo(cameraWidth)
+            make.width.equalTo(homeWidth)
             make.height.equalTo(controlHeight)
         }
+        modelPicker.snp.updateConstraints { make in make.width.equalTo(modelWidth) }
         toolbar.snp.updateConstraints { make in make.width.equalTo(toolbarWidth) }
         toolbar.interpolationControl.snp.updateConstraints { make in make.width.equalTo(interpolationWidth) }
         toolbar.beautyControl.snp.updateConstraints { make in make.width.equalTo(beautyWidth) }

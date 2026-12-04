@@ -3,6 +3,24 @@ import CoreVideo
 @testable import CameraCore
 
 final class AudioVideoTimelineTests: XCTestCase {
+    func testMeetingAudioAndVideoShareOneClockAndResetOnStreamChange() {
+        let clock = MeetingOutputClock()
+        let first = UUID()
+        let second = UUID()
+        let video = clock.map(stream: first, timestamp: 7, arrival: 10)
+        XCTAssertEqual(video.presentation, 10.08, accuracy: 0.000_001)
+        XCTAssertTrue(video.reset)
+        let audio = clock.map(stream: first, timestamp: 7.02, arrival: 10.06)
+        XCTAssertEqual(audio.presentation, 10.10, accuracy: 0.000_001)
+        XCTAssertFalse(audio.reset)
+        let jump = clock.map(stream: first, timestamp: 12, arrival: 10.10)
+        XCTAssertTrue(jump.reset)
+        XCTAssertEqual(jump.presentation, 10.18, accuracy: 0.000_001)
+        let newStream = clock.map(stream: second, timestamp: .nan, arrival: 20)
+        XCTAssertTrue(newStream.reset)
+        XCTAssertEqual(newStream.presentation, 20.08, accuracy: 0.000_001)
+    }
+
     func testFiveSecondVideoHoldPreservesAudioClockAndHighRateFrames() throws {
         let store = ScheduledFrameStore(capacity: 720, maximumVideoDelay: 5)
         let producer = UUID()

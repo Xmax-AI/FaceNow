@@ -19,6 +19,13 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 if (!(Test-Path $DotNet)) { $DotNet = (Get-Command dotnet -ErrorAction Stop).Source }
 if ($BuildRoot.StartsWith('\\')) { throw 'Use a local Windows build directory.' }
+$cameraArchitectures = @('x64','arm64','directshow-x64') | Where-Object {
+    (Test-Path -LiteralPath "$CameraBuildRoot/$_/FaceNow.CameraControl.exe" -PathType Leaf) -and
+    (Test-Path -LiteralPath "$CameraBuildRoot/$_/FaceNow.CameraSource.dll" -PathType Leaf)
+}
+if ($cameraArchitectures) {
+    & "$PSScriptRoot/camera-build-manifest.ps1" -CameraBuildRoot $CameraBuildRoot -Architectures $cameraArchitectures
+}
 $env:DOTNET_ROOT = Split-Path $DotNet
 $build = $BuildRoot.Replace('\','/').TrimEnd('/') + '/'
 $stamp = Join-Path $BuildRoot '.facenow-edition'
@@ -37,13 +44,11 @@ foreach ($name in @('XmaxSDK.dll', 'agora_rtc_sdk.dll', 'libagora_clear_vision_e
         throw "The app output is missing SDK runtime file $name. Rebuild with the released SDK packages."
     }
 }
-foreach ($architecture in @('x64','arm64','directshow-x64')) {
+foreach ($architecture in $cameraArchitectures) {
     $nativeCamera = Join-Path $CameraBuildRoot $architecture
-    if ((Test-Path "$nativeCamera/FaceNow.CameraControl.exe") -and (Test-Path "$nativeCamera/FaceNow.CameraSource.dll")) {
-        $destination = Join-Path (Split-Path $app) "Camera/$architecture"
-        New-Item -ItemType Directory -Force $destination | Out-Null
-        Copy-Item "$nativeCamera/FaceNow.CameraControl.exe","$nativeCamera/FaceNow.CameraSource.dll" $destination -Force
-    }
+    $destination = Join-Path (Split-Path $app) "Camera/$architecture"
+    New-Item -ItemType Directory -Force $destination | Out-Null
+    Copy-Item "$nativeCamera/FaceNow.CameraControl.exe","$nativeCamera/FaceNow.CameraSource.dll" $destination -Force
 }
 if ($BuildOnly) { Write-Output $app; exit }
 & "$PSScriptRoot/close-running.ps1"

@@ -34,8 +34,25 @@ static void Verify(uint32_t sourceWidth, uint32_t sourceHeight, uint32_t width, 
     std::cout << "PASS center fill " << sourceWidth << 'x' << sourceHeight << " -> " << width << 'x' << height << (bottomUp ? " bottom-up" : " top-down") << '\n';
 }
 
+static void VerifyNormalizedOutput(uint32_t sourceWidth, uint32_t sourceHeight, bool topHasImage, bool leftHasImage) {
+    constexpr uint32_t width = 160, height = 90, color = 0xff44aacc, black = 0xff000000;
+    std::vector<uint32_t> source(sourceWidth * sourceHeight, color);
+    std::vector<uint32_t> output(width * height, 0);
+    FaceNowFrames::NormalizeOutput(reinterpret_cast<const uint8_t*>(source.data()), sourceWidth, sourceHeight,
+        sourceWidth * 4, reinterpret_cast<uint8_t*>(output.data()), width, height, width * 4);
+    if (output[width / 2] != (topHasImage ? color : black)
+        || output[width * (height / 2)] != (leftHasImage ? color : black)
+        || output[width * (height / 2) + width / 2] != color)
+        throw std::runtime_error("Incorrect output fill or fit.");
+    std::cout << "PASS normalize " << sourceWidth << 'x' << sourceHeight << '\n';
+}
+
 int main() {
     try {
+        VerifyNormalizedOutput(1280, 704, true, true);
+        VerifyNormalizedOutput(1200, 660, true, true);
+        VerifyNormalizedOutput(704, 1280, true, false);
+        VerifyNormalizedOutput(1280, 640, false, true);
         Verify(1920, 1080, 1920, 1080); // direct copy, no resampling
         Verify(1680, 896, 1280, 720); // actual AI stream ratio
         Verify(1920, 1024, 1280, 720);

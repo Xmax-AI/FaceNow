@@ -792,6 +792,24 @@
           }
         }
       }
+    },
+    "home.generation_model" : {
+      "comment" : "Accessible name and tooltip for the realtime model menu in the home toolbar.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generation model"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生成模型"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

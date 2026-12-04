@@ -34,7 +34,7 @@ $commands = @(
 )
 if ($Production) {
     $commands += @(
-        "cl $flags /utf-8 /DNOMINMAX /DFACENOW_DIRECTSHOW_BACKEND `"$repo/native/CameraControl.cpp`" /link /OUT:FaceNow.CameraControl.exe strmiids.lib ole32.lib oleaut32.lib advapi32.lib shell32.lib crypt32.lib",
+        "cl $flags /utf-8 /DNOMINMAX /DFACENOW_DIRECTSHOW_BACKEND `"$repo/native/CameraControl.cpp`" /link /OUT:FaceNow.CameraControl.exe strmiids.lib ole32.lib oleaut32.lib advapi32.lib shell32.lib crypt32.lib propsys.lib",
         '@if errorlevel 1 exit /b 1'
     )
 }

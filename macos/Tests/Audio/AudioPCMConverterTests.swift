@@ -130,7 +130,8 @@ final class AudioPCMConverterTests: XCTestCase {
     private func render(
         _ ring: OpaquePointer,
         at seconds: TimeInterval,
-        frames: UInt32 = 48
+        frames: UInt32 = 48,
+        deviceSampleTime: Double? = nil
     ) -> [Float] {
         var samples = [Float](repeating: 0, count: Int(frames) * 2)
         samples.withUnsafeMutableBytes { bytes in
@@ -145,6 +146,10 @@ final class AudioPCMConverterTests: XCTestCase {
             var stamp = AudioTimeStamp()
             stamp.mHostTime = AVAudioTime.hostTime(forSeconds: seconds)
             stamp.mFlags = .hostTimeValid
+            if let deviceSampleTime {
+                stamp.mSampleTime = deviceSampleTime
+                stamp.mFlags.insert(.sampleTimeValid)
+            }
             var flags: AudioUnitRenderActionFlags = []
             XCTAssertEqual(
                 AudioTimelineBufferRender(UnsafeMutableRawPointer(ring), &flags, &stamp, 0, frames, &list),
@@ -230,6 +235,90 @@ final class AudioPCMConverterTests: XCTestCase {
                 outputRate: .nan
             )
         )
+    }
+
+    func testPlaybackStaysContinuousWhenTheVideoClockJumps() throws {
+        let ring = try XCTUnwrap(AudioTimelineBufferCreate(48_000))
+        defer { AudioTimelineBufferDestroy(ring) }
+        let samples = [Float](repeating: 0.4, count: 960)
+        var schedule = VirtualMicrophoneOutput.PlaybackSchedule()
+        for (index, videoAnchor) in [100.05, 100.28, 99.9, nil, 100.24].enumerated() {
+            let now = 100 + Double(index) * 0.01
+            _ = render(ring, at: now, frames: 480)
+            let placement = schedule.place(
+                duration: 0.01,
+                now: now,
+                renderedThrough: AudioTimelineBufferRenderedThrough(ring),
+                videoAnchor: videoAnchor
+            )
+            guard case .scheduled(let time, let rebuffered) = placement else {
+                return XCTFail("Expected packet \(index) to be scheduled")
+            }
+            XCTAssertFalse(rebuffered)
+            XCTAssertEqual(time, 100.05 + Double(index) * 0.01, accuracy: 0.000_001)
+            samples.withUnsafeBufferPointer {
+                AudioTimelineBufferSchedule(ring, time, $0.baseAddress, 480)
+            }
+        }
+        let rendered = render(ring, at: 100.05, frames: 2_400)
+        XCTAssertTrue(rendered.allSatisfy { abs($0 - 0.4) < 0.001 })
+    }
+
+    func testPlaybackRebuffersAfterTheRenderedSliceAndBoundsTheQueue() throws {
+        var schedule = VirtualMicrophoneOutput.PlaybackSchedule()
+        if case .waitingForVideo = schedule.place(
+            duration: 0.01, now: 100, renderedThrough: 100.01, videoAnchor: nil
+        ) {} else {
+            XCTFail("Expected playback to wait for the initial video anchor")
+        }
+        let first = schedule.place(duration: 0.01, now: 100, renderedThrough: 100.01, videoAnchor: 100.005)
+        guard case .scheduled(let firstTime, false) = first else { return XCTFail("Expected playback to start") }
+        XCTAssertEqual(firstTime, 100.11, accuracy: 0.000_001)
+        let recovered = schedule.place(duration: 0.19, now: 100.12, renderedThrough: 100.13, videoAnchor: nil)
+        guard case .scheduled(let recoveredTime, true) = recovered else { return XCTFail("Expected to rebuffer") }
+        XCTAssertEqual(recoveredTime, 100.23, accuracy: 0.000_001)
+        if case .queueFull = schedule.place(
+            duration: 0.02, now: 100.12, renderedThrough: 100.13, videoAnchor: nil
+        ) {} else {
+            XCTFail("Expected an overfull queue to reject a packet")
+        }
+    }
+
+    func testDeviceSampleClockPreservesOrderWhenHostTimestampJitters() throws {
+        let ring = try XCTUnwrap(AudioTimelineBufferCreate(48_000))
+        defer { AudioTimelineBufferDestroy(ring) }
+        let samples = (0..<96).flatMap { [Float($0) / 100, Float($0) / 100] }
+        samples.withUnsafeBufferPointer {
+            AudioTimelineBufferSchedule(ring, 100, $0.baseAddress, 96)
+        }
+        XCTAssertEqual(render(ring, at: 100, deviceSampleTime: 0), Array(samples.prefix(96)))
+        XCTAssertEqual(
+            render(ring, at: 100 + 51.0 / 48_000, deviceSampleTime: 48),
+            Array(samples.suffix(96))
+        )
+    }
+
+    func testPlayoutSmoothsExplicitSeamsAndTheEdgesOfMissingPCM() throws {
+        let ring = try XCTUnwrap(AudioTimelineBufferCreate(48_000))
+        defer { AudioTimelineBufferDestroy(ring) }
+        AudioTimelineBufferEnableSeamSmoothing(ring)
+        let packet = [Float](repeating: 0.5, count: 960)
+        packet.withUnsafeBufferPointer {
+            AudioTimelineBufferSchedulePacket(ring, 100, $0.baseAddress, 480, false)
+            AudioTimelineBufferSchedulePacket(ring, 100.01, $0.baseAddress, 480, true)
+            AudioTimelineBufferSchedulePacket(ring, 100.03, $0.baseAddress, 480, false)
+        }
+        let first = render(ring, at: 100, frames: 480)
+        let second = render(ring, at: 100.01, frames: 480)
+        let gap = render(ring, at: 100.02, frames: 480)
+        let third = render(ring, at: 100.03, frames: 480)
+        for block in [first, second, third] {
+            XCTAssertEqual(block[0], 0)
+            XCTAssertEqual(block[96], 0.5 * 48 / 95, accuracy: 0.001)
+            XCTAssertEqual(block[480], 0.5)
+            XCTAssertEqual(block[958], 0)
+        }
+        XCTAssertTrue(gap.allSatisfy { $0 == 0 })
     }
 
     func testConvertedAudioSchedulesIntoRenderCallbackAtExactHostTime() throws {

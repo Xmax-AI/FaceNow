@@ -35,6 +35,38 @@ struct FrameQueueStatistics {
     var discontinuity = 0
 }
 
+/// Maps the SDK's shared result timestamps to the meeting output clock.
+final class MeetingOutputClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stream: UUID?
+    private var sourceOrigin: TimeInterval?
+    private var hostOrigin: TimeInterval = 0
+
+    func map(
+        stream: UUID,
+        timestamp: TimeInterval,
+        arrival: TimeInterval
+    ) -> (presentation: TimeInterval, reset: Bool) {
+        lock.withLock {
+            let changed = self.stream != stream
+            if changed {
+                self.stream = stream
+                sourceOrigin = nil
+            }
+            let bufferedArrival = arrival + 0.08
+            guard timestamp.isFinite, timestamp > 0 else { return (bufferedArrival, changed) }
+            if let sourceOrigin {
+                let mapped = hostOrigin + (timestamp - sourceOrigin)
+                if abs(mapped - bufferedArrival) <= 2 { return (mapped, changed) }
+            }
+            let reset = changed || sourceOrigin != nil
+            sourceOrigin = timestamp
+            hostOrigin = bufferedArrival
+            return (bufferedArrival, reset)
+        }
+    }
+}
+
 /// Preserves interpolation bursts in a bounded queue without blocking SDK delivery.
 final class ScheduledFrameStore: @unchecked Sendable {
 
@@ -134,6 +166,17 @@ final class ScheduledFrameStore: @unchecked Sendable {
         statistics = FrameQueueStatistics()
     }
 
+    /// Invalidates old stream history while retaining the session's manual video delay.
+    func resetTiming(
+        producer: UUID
+    ) {
+        lock.withLock {
+            guard self.producer == producer else { return }
+            clearTimeline()
+            displayed = nil
+        }
+    }
+
     /// Changes output timing without rebasing the audio clock or accepting a stale session's setting.
     func setVideoDelay(
         _ delay: TimeInterval,
@@ -153,11 +196,17 @@ final class ScheduledFrameStore: @unchecked Sendable {
         producer: UUID,
         timestamp: TimeInterval,
         duration: TimeInterval? = nil,
-        now: TimeInterval
+        now: TimeInterval,
+        mappedPresentation: TimeInterval? = nil,
+        resetsMapping: Bool = false
     ) {
         lock.lock()
         defer { lock.unlock() }
         guard self.producer == producer, now.isFinite else { return }
+        if resetsMapping {
+            clearTimeline()
+            displayed = nil
+        }
         let timestamp = timestamp.isFinite ? timestamp : (lastTimestamp.map { $0 + 1.0 / 60 } ?? now)
         if let lastTimestamp {
             if timestamp == lastTimestamp { return }
@@ -171,11 +220,13 @@ final class ScheduledFrameStore: @unchecked Sendable {
             hostOrigin = now + playoutDelay
         }
         var due = usesHostTime ? timestamp + playoutDelay : hostOrigin! + timestamp - sourceOrigin!
-        if !usesHostTime, let duration, duration.isFinite, duration > 0, duration < 1 {
+        if let mappedPresentation, mappedPresentation.isFinite {
+            due = mappedPresentation
+        } else if !usesHostTime, let duration, duration.isFinite, duration > 0, duration < 1 {
             // Match the SDK preview: late bursts start a new display interval instead of catching up in a burst.
             due = max(nextPresentationTime ?? now + playoutDelay, now + playoutDelay)
         }
-        if !usesHostTime, abs(due - now) > maximumLatency {
+        if mappedPresentation == nil, !usesHostTime, abs(due - now) > maximumLatency {
             statistics.discontinuity += pending.count
             clearTimeline()
             sourceOrigin = timestamp

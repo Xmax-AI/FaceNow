@@ -98,10 +98,13 @@ internal sealed partial class MainViewModel
             return; // Cleanup failures and duplicate SDK reports must not replace the initiating error.
         bool insufficient = IsCreditFailure(failure);
         Error = insufficient ? CreditPolicy.InsufficientMessage : GenerationErrorMessage(failure);
-        if (endsSession || insufficient)
-            _ = StopAsync();
-        // Credit failures are not authentication failures, even if the service returns HTTP 403.
-        NotifyAuthenticationFailure(failure, insufficient);
+        var rejectedKey = insufficient ? null : RejectedGenerationKey(failure);
+        if (endsSession || insufficient || rejectedKey is not null)
+            _ = StopAsync(rejectedKey);
+        // Account-level HTTP failures still revalidate the session.
+        if (!insufficient && generationAccess is not null && failure is XmaxException sdk
+            && sdk.ApiCode != GenerationFailure.RejectedApiKeyCode && sdk.HttpStatus is 401 or 403)
+            AuthenticationRejected?.Invoke();
     }
 
     private static string GenerationErrorMessage(
@@ -115,18 +118,34 @@ internal sealed partial class MainViewModel
         _ => failure.Message
     };
 
-    private void NotifyAuthenticationFailure(
-        Exception failure,
-        bool insufficient
+    private string? RejectedGenerationKey(
+        Exception failure
+    ) => failure is XmaxException { ApiCode: GenerationFailure.RejectedApiKeyCode } &&
+        !string.IsNullOrWhiteSpace(sessionKey) ? sessionKey : null;
+
+    private async Task RefreshRejectedGenerationKeyAsync(
+        string? key,
+        CancellationToken token = default
     )
     {
-        if (!insufficient && generationAccess is not null && failure is XmaxException sdk
-            && (sdk.HttpStatus is 401 or 403 || sdk.ApiCode == 46002))
-            AuthenticationRejected?.Invoke();
+        if (generationAccess is null || string.IsNullOrWhiteSpace(key))
+            return;
+        try
+        {
+            await generationAccess.RefreshRejectedGenerationKeyAsync(key, token);
+        }
+        catch (Exception failure)
+        {
+            CameraDiagnostics.Write($"Generation Key refresh failed: {failure.GetType().Name}");
+        }
     }
 
     /// <summary>Returns home immediately; all callers join one cleanup task before another session can start.</summary>
-    public Task StopAsync()
+    public Task StopAsync() => StopAsync(null);
+
+    private Task StopAsync(
+        string? rejectedKey
+    )
     {
         if (IsClosing)
             return cleanup;
@@ -164,7 +183,7 @@ internal sealed partial class MainViewModel
             reference.IsSelected = false;
         Status = "正在关闭会话…";
         RefreshBusy();
-        _ = CompleteStopAsync(previous, previousPump, previousOutputStartup, cancellation, completion);
+        _ = CompleteStopAsync(previous, previousPump, previousOutputStartup, cancellation, rejectedKey, completion);
         return completion.Task;
     }
 
@@ -173,6 +192,7 @@ internal sealed partial class MainViewModel
         RemoteCameraPump? previousPump,
         Task? previousOutputStartup,
         CancellationTokenSource? cancellation,
+        string? rejectedKey,
         TaskCompletionSource completion
     )
     {
@@ -236,7 +256,7 @@ internal sealed partial class MainViewModel
         try
         {
             // A blocked virtual-camera pipe must not delay releasing physical capture and the cloud session.
-            await Task.WhenAll(StopOutputAsync(), StopMediaAsync());
+            await Task.WhenAll(StopOutputAsync(), StopMediaAsync(), RefreshRejectedGenerationKeyAsync(rejectedKey));
         }
         finally
         {

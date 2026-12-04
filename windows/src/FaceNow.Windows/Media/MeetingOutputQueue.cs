@@ -19,7 +19,7 @@ internal sealed class MeetingOutputQueue<T>(
     private readonly object gate = new();
     private readonly SemaphoreSlim changed = new(0, 1);
     private readonly Queue<(T Packet, long Presentation, int Bytes, bool Discontinuous)> pending = new();
-    private readonly long maxLateness = MeetingOutputTiming.Ticks(audio ? 35 : 120);
+    private readonly long maxLateness = MeetingOutputTiming.Ticks(audio ? 250 : 120);
     private int bytes, epoch;
     private bool completed, outputGap;
     private Exception? failure;
@@ -67,13 +67,14 @@ internal sealed class MeetingOutputQueue<T>(
     }
 
     /// <summary>
-    /// Waits for the next due packet and transfers its ownership to the reader.
+    /// Waits for the next packet within the reader's scheduling window and transfers ownership.
     /// </summary>
-    /// <returns>The due packet and its epoch, or null after normal completion.</returns>
-    internal async ValueTask<(T Packet, bool Discontinuous, int Epoch)?> ReadAsync(
-        CancellationToken cancellation
+    internal async ValueTask<(T Packet, bool Discontinuous, int Epoch, long Presentation, long Delay)?> ReadAsync(
+        CancellationToken cancellation,
+        int lookAheadMilliseconds = 0
     )
     {
+        long lookAhead = MeetingOutputTiming.Ticks(lookAheadMilliseconds);
         while (true)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -88,10 +89,11 @@ internal sealed class MeetingOutputQueue<T>(
                 long delay = timing.Delay(audio);
                 while (pending.TryPeek(out var item))
                 {
-                    long remaining = item.Presentation + delay - now;
-                    if (remaining > 0)
+                    long presentation = item.Presentation + delay;
+                    long remaining = presentation - now;
+                    if (remaining > lookAhead)
                     {
-                        wait = TimeSpan.FromMilliseconds(Math.Ceiling(remaining * 1000d / Stopwatch.Frequency));
+                        wait = TimeSpan.FromMilliseconds(Math.Ceiling((remaining - lookAhead) * 1000d / Stopwatch.Frequency));
                         break;
                     }
                     if (remaining < -maxLateness)
@@ -109,7 +111,7 @@ internal sealed class MeetingOutputQueue<T>(
                     }
                     bool discontinuous = item.Discontinuous || outputGap;
                     outputGap = false;
-                    return (item.Packet, discontinuous, epoch);
+                    return (item.Packet, discontinuous, epoch, presentation, delay);
                 }
             }
             await changed.WaitAsync(wait, cancellation).ConfigureAwait(false);

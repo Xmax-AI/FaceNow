@@ -25,6 +25,31 @@ var tests = new (string Name, Func<Task> Run)[]
         Check(CaptchaStartupPolicy.Classify(new IOException("other failure")) == CaptchaStartupIssue.Unknown);
         return Task.CompletedTask;
     }),
+    ("Rejected generation key switches within the account while retaining the login credential", async () =>
+    {
+        var api = new FakeApi();
+        var storage = new MemoryStorage();
+        using var user = new UserRepository(api, storage);
+        await user.SignInWithKeyAsync("uk-test");
+
+        api.Keys = [Key(), Key("foreign", "uk-foreign", owner: "someone-else"),
+            Key("disabled", "uk-disabled", status: "inactive"), Key("replacement", "uk-replacement")];
+        await user.RefreshRejectedGenerationKeyAsync("uk-test");
+        Check(user.HasVerifiedSession && user.GetVerifiedGenerationKey() == "uk-replacement");
+        Check(storage.ReadCredential() is { Value: "uk-test", SelectedKeyUid: "replacement" });
+
+        await user.RefreshRejectedGenerationKeyAsync("uk-test");
+        Check(user.GetVerifiedGenerationKey() == "uk-replacement");
+    }),
+    ("Rejected generation key remains selected when no alternative is active", async () =>
+    {
+        var api = new FakeApi();
+        using var user = new UserRepository(api, new MemoryStorage());
+        await user.SignInWithKeyAsync("uk-test");
+        api.Keys = [Key(), Key("foreign", "uk-foreign", owner: "someone-else")];
+        await user.RefreshRejectedGenerationKeyAsync("uk-test");
+        Check(user.HasVerifiedSession && user.GetVerifiedGenerationKey() == "uk-test" && user.Keys.Count == 1);
+    }),
     ("Known zero credits block startup without requesting balance or invalidating the key", async () =>
     {
         var api = new FakeApi { BalanceOverride = () => Task.FromResult(0d) };

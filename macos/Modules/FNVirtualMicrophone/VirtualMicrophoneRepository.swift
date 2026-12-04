@@ -29,7 +29,7 @@ final class VirtualMicrophoneRepository: ObservableObject {
         return saved.isFinite ? min(maximumVolume, max(0, saved)) : 1
     }()
 
-    /// Reports actual AUHAL activation rather than inferring it from an enabled switch.
+    /// Reports actual PCM playback activation.
     @Published private(set) var running = false
 
     /// Caches system publication for the home header; device queries run outside the main actor.

@@ -15,6 +15,8 @@ internal static class PageEntry
 {
     private static readonly Dictionary<FrameworkElement, Storyboard> Running = [];
 
+    internal static bool IsRevealing(FrameworkElement page) => Running.ContainsKey(page);
+
     internal static void Reveal(
         FrameworkElement page
     )

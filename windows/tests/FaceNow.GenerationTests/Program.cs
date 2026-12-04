@@ -14,6 +14,22 @@ using FaceNow.Windows.Studio.Services;
 
 var tests = new (string Name, Func<Task> Run)[]
 {
+    ("Camera model retains the aspect ratio and stays locked during generation", () =>
+    {
+        var model = new MainViewModel(new FakeDispatcher(), new FakeThumbnails());
+        model.ConfigurePreview(false);
+        Check(model.SelectedModel == RealtimeModel.X2_1 && model.SelectedFormat == new RealtimeVideoFormat(1920, 1080));
+        model.SelectedFormat = new RealtimeVideoFormat(1152, 1536);
+        model.SelectModel(RealtimeModel.X2_1Flash);
+        Check(model.SelectedFormat == new RealtimeVideoFormat(768, 1024));
+        model.ConfigurePreview(true);
+        model.SelectModel(RealtimeModel.X2_1);
+        Check(model.SelectedModel == RealtimeModel.X2_1Flash && model.SelectedFormat == new RealtimeVideoFormat(768, 1024));
+        model.ConfigurePreview(false);
+        model.SelectModel(RealtimeModel.X2_1);
+        Check(model.SelectedFormat == new RealtimeVideoFormat(1152, 1536));
+        return Task.CompletedTask;
+    }),
     ("A reference upload retries an invalid service response and returns only approved results", async () =>
     {
         int calls = 0;
@@ -434,7 +450,8 @@ var tests = new (string Name, Func<Task> Run)[]
         var model = ActiveModel(new FakeOutput(), new FakeAccess()); int rejected = 0;
         model.AuthenticationRejected += () => rejected++;
         model.ReportError(new XmaxException(46002, "SDK result is not a business code")); Check(rejected == 0);
-        model.ReportError(new XmaxException(XmaxErrorCode.ApiError, "Session expired", apiCode: 46002)); Check(rejected == 1);
+        model.ReportError(new XmaxException(XmaxErrorCode.ApiError, "Generation Key rejected", apiCode: 46002)); Check(rejected == 0);
+        model.ReportError(new XmaxException(XmaxErrorCode.ApiError, "Session expired", httpStatus: 401)); Check(rejected == 1);
         return Task.CompletedTask;
     }),
 };
@@ -473,6 +490,7 @@ sealed class FakeAccess : IGenerationAccess
     public int KeyReads, CreditChecks;
     public bool HasVerifiedSession => true;
     public string GetVerifiedGenerationKey() { ++KeyReads; return "uk-isolated-test"; }
+    public Task RefreshRejectedGenerationKeyAsync(string rejectedKey, CancellationToken token = default) => Task.CompletedTask;
     public void EnsureSufficientCredits() { ++CreditChecks; }
 }
 sealed class FakeThumbnails : IThumbnailLoader

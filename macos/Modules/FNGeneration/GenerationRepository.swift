@@ -33,8 +33,13 @@ final class GenerationRepository: ObservableObject {
     /// The editable prompt used by Free Prompt generation.
     @Published var prompt = ""
 
-    /// The camera application always uses X2.1.
-    let model = RealtimeModel.x2_1
+    /// Persists the camera model independently in each edition.
+    private static let modelPreference = "generation.model"
+
+    /// The model selected for the next camera session.
+    @Published private(set) var model =
+        UserDefaults.standard.string(forKey: GenerationRepository.modelPreference)
+        .flatMap(RealtimeModel.init(rawValue:)) ?? RealtimeModel.x2_1
 
     /// Whether diagnostic panels are visible; collection remains independent.
     @Published var statisticsVisible = false
@@ -417,6 +422,15 @@ final class GenerationRepository: ObservableObject {
 
     /// Setup changes are disabled while capture or virtual output is in use.
     var settingsLocked: Bool { isBusy || sessionActive }
+
+    /// Changes the model for the next session while camera setup is editable.
+    func selectModel(
+        _ model: RealtimeModel
+    ) {
+        guard !settingsLocked, !isClosing, self.model != model else { return }
+        self.model = model
+        UserDefaults.standard.set(model.rawValue, forKey: Self.modelPreference)
+    }
 
     /// Starts reference capture only while the current session uses a physical microphone.
     private func synchronizeEchoCancellation() {
@@ -859,9 +873,21 @@ final class GenerationRepository: ObservableObject {
         let name: String
     }
 
+    /// Matches the SDK canvas to a resolution advertised by the installed camera extension.
+    private static func matchingVirtualCameraFormat(
+        for videoFormat: RealtimeVideoFormat
+    ) -> VideoFormat {
+        let aspectRatio = Double(videoFormat.width) / Double(videoFormat.height)
+        return VirtualCameraConfiguration.videoFormats.min {
+            let firstRatio = Double($0.width) / Double($0.height)
+            let secondRatio = Double($1.width) / Double($1.height)
+            return abs(aspectRatio / firstRatio - 1) < abs(aspectRatio / secondRatio - 1)
+        } ?? VirtualCameraConfiguration.videoFormat
+    }
+
     /// Creates and binds camera preview before starting generation when the SDK reports ready.
     func start(
-        preset: RealtimeCameraFormat,
+        videoFormat: RealtimeVideoFormat,
         initialReference: GenerationReference,
         rotation: CameraRotation = .degrees0,
         requestedAt: UInt64 = DispatchTime.now().uptimeNanoseconds
@@ -896,11 +922,7 @@ final class GenerationRepository: ObservableObject {
         await cleanup?.value
         guard lifecycleID == operation else { return }
         beautyEnabled = UserDefaults.standard.object(forKey: "generation.beauty.enabled") as? Bool ?? false
-        let size = preset.size
-        virtualCameraFormat = VirtualCameraConfiguration.videoFormat(
-            width: Int(size.width),
-            height: Int(size.height)
-        )
+        virtualCameraFormat = Self.matchingVirtualCameraFormat(for: videoFormat)
         advanceStartup(
             to: .appSetup,
             operation: operation
@@ -978,9 +1000,18 @@ final class GenerationRepository: ObservableObject {
                 producer: operation,
                 playbackDelay: Double(max(0, audioSyncOffsetMilliseconds)) / 1000
             )
+            let meetingClock = MeetingOutputClock()
             try await manager.setRemoteMediaFrameListener { event in
+                let arrival = CMClockGetTime(CMClockGetHostTimeClock()).seconds
                 switch event.content {
                 case .audio(let frame):
+                    let timing = meetingClock.map(
+                        stream: event.streamID, timestamp: frame.presentationTimeStamp.seconds, arrival: arrival
+                    )
+                    if timing.reset {
+                        mailbox.resetTiming(producer: operation)
+                        microphone.resetTiming(producer: operation)
+                    }
                     microphone.submit(
                         data: frame.data,
                         sourceRate: frame.sampleRate,
@@ -988,18 +1019,22 @@ final class GenerationRepository: ObservableObject {
                         samplesPerChannel: frame.samplesPerChannel,
                         producer: operation,
                         discontinuous: event.isDiscontinuous,
-                        presentationTime: mailbox.presentationTime(
-                            forSourceTimestamp: frame.presentationTimeStamp.seconds,
-                            producer: operation
-                        )
+                        presentationTime: timing.presentation,
+                        sourceTime: frame.presentationTimeStamp.seconds
                     )
                 case .video(let frame):
+                    let timing = meetingClock.map(
+                        stream: event.streamID, timestamp: frame.presentationTimeStamp.seconds, arrival: arrival
+                    )
+                    if timing.reset { microphone.resetTiming(producer: operation) }
                     mailbox.submit(
                         frame.pixelBuffer,
                         producer: operation,
                         timestamp: frame.presentationTimeStamp.seconds,
                         duration: frame.duration.seconds,
-                        now: CMClockGetTime(CMClockGetHostTimeClock()).seconds
+                        now: arrival,
+                        mappedPresentation: timing.presentation,
+                        resetsMapping: timing.reset
                     )
                 }
             }
@@ -1009,7 +1044,7 @@ final class GenerationRepository: ObservableObject {
                 operation: operation
             )
             let stream = try await manager.createLocalCameraStream(
-                videoFormat: preset,
+                videoFormat: videoFormat,
                 camera: .device(id: cameraID),
                 microphone: selectedMicrophone,
                 rotation: rotation,
@@ -1157,11 +1192,17 @@ final class GenerationRepository: ObservableObject {
         guard userRepo.hasVerifiedSession, hasAPIKey else {
             throw XmaxError(code: .invalidAPIKey, message: AccountStrings.invalidAPIKey)
         }
-        return try await approveReference(
-            reference,
-            client: makeClient(),
-            progress: progress
-        )
+        let client = makeClient()
+        do {
+            return try await approveReference(
+                reference,
+                client: client,
+                progress: progress
+            )
+        } catch let error as XmaxError where error.apiCode == GenerationFailure.rejectedAPIKeyCode {
+            await userRepo.refreshGenerationAPIKey(afterRejecting: client.configuration.apiKey)
+            throw error
+        }
     }
 
     /// Local files appear first immediately; per-item progress and retries leave other controls available.
@@ -1565,7 +1606,10 @@ final class GenerationRepository: ObservableObject {
                 apiCode: sdkError?.apiCode,
                 message: error.localizedDescription
             )
-        if endsSession || insufficientCredits { resetSession() }
+        let rejectedKey = sdkError?.apiCode == GenerationFailure.rejectedAPIKeyCode ? client?.configuration.apiKey : nil
+        if endsSession || insufficientCredits || rejectedKey != nil {
+            resetSession(rejectedAPIKey: rejectedKey)
+        }
         if insufficientCredits {
             errorMessage = nil
             userRepo.requestRechargeNotice()
@@ -1592,8 +1636,10 @@ final class GenerationRepository: ObservableObject {
         await cleanup?.value
     }
 
-    /// Invalidates pending work and starts ordered cleanup while retaining preview resources until stopped.
-    private func resetSession() {
+    /// Invalidates pending work and waits for any credential refresh before the next session can start.
+    private func resetSession(
+        rejectedAPIKey: String? = nil
+    ) {
         let previousCleanup = cleanup
         let closingManager = manager
         let closingClient = client
@@ -1640,7 +1686,10 @@ final class GenerationRepository: ObservableObject {
         microphoneSwitching = false
         sessionStartedAt = nil
         // Keep hidden video bindings alive while the landing page animates and resources are released.
-        cleanup = Task { [output] in
+        cleanup = Task { [output, userRepo] in
+            let keyRefresh = rejectedAPIKey.map { key in
+                Task { await userRepo.refreshGenerationAPIKey(afterRejecting: key) }
+            }
             await previousCleanup?.value
             // A blocked virtual-camera transport must not delay stopping physical capture.
             async let outputStop: Void = Self.stopOutput(
@@ -1655,6 +1704,7 @@ final class GenerationRepository: ObservableObject {
             await closingBeautyApplication?.value
             await outputStop
             await microphoneStop
+            await keyRefresh?.value
             withExtendedLifetime(closingClient) {}
             guard self.lifecycleID == operation else { return }
             self.localStream = nil

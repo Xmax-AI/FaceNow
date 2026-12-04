@@ -20,7 +20,10 @@ $version = ([xml](Get-Content "$repo/Directory.Build.props" -Raw)).Project.Prope
 $productId = if ($Edition -eq 'Overseas') { 'FaceNowOverseas' } else { 'FaceNow' }
 $payload = Join-Path $BuildRoot "publish/$productId-$version-win-x64"
 if (!(Test-Path "$payload/FaceNow.exe")) { throw 'The installer payload is missing.' }
-if ($SkipPublish) { & "$PSScriptRoot/check-sdk-abi.ps1" -Payload $payload }
+if ($SkipPublish) {
+    & "$PSScriptRoot/camera-build-manifest.ps1" -CameraBuildRoot $CameraBuildRoot -PayloadCameraDirectory (Join-Path $payload 'Camera')
+    & "$PSScriptRoot/check-sdk-abi.ps1" -Payload $payload
+}
 $nsisNotices = Join-Path (Split-Path -Parent $NsisCompiler) 'COPYING'
 if (!(Test-Path $nsisNotices)) { throw 'Use an official NSIS distribution including its COPYING file.' }
 New-Item -ItemType Directory -Force "$payload/licenses" | Out-Null

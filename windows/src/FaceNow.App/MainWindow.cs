@@ -144,8 +144,7 @@ public sealed partial class MainWindow : Window
     private readonly HomeReferencePicker homeReferences;
     private readonly ToolbarButton modelButton = new(ToolbarButtonRole.Menu)
     {
-        Text = "X2.1",
-        Visibility = Visibility.Collapsed
+        Text = "X2.1"
     };
     private readonly ToolbarButton keyButton = new() { Glyph = "key" };
     private readonly WindowsVirtualCamera virtualCameraOutput = new();
@@ -390,11 +389,14 @@ public sealed partial class MainWindow : Window
         cameraButton.Text = Model.SelectedCamera?.Name ?? "Select Camera";
         ToolTipService.SetToolTip(cameraButton, cameraButton.Text);
         keyButton.Text = Model.KeyLabel;
-        cameraButton.IsEnabled = modelButton.IsEnabled = keyButton.IsEnabled = Model.CanEdit;
+        cameraButton.IsEnabled = keyButton.IsEnabled = Model.CanEdit;
+        modelButton.IsEnabled = Model.CanEdit && !Model.Active;
+        modelButton.Text = ModelName(Model.SelectedModel);
+        AutomationProperties.SetItemStatus(modelButton, modelButton.Text);
         StartButton.IsEnabled = Model.CanChooseHomeReference && !cameraSetupPreview;
         StartButton.Text = Model.StartLabel;
         StartButton.SetLoading(Model.Busy && !Model.IsClosing && !Model.Active);
-        cameraAspect.Update(Model.SelectedFormat, Model.CanEdit);
+        cameraAspect.Update(Model.ModelCameraPresets, Model.SelectedFormat, Model.CanEdit);
         cameraRotation.Text = $"{(int)Model.SelectedRotation}°";
         cameraRotation.IsEnabled = Model.CanEdit;
         AutomationProperties.SetItemStatus(cameraRotation, cameraRotation.Text);
