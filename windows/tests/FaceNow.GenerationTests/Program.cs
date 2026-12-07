@@ -451,6 +451,8 @@ var tests = new (string Name, Func<Task> Run)[]
         model.AuthenticationRejected += () => rejected++;
         model.ReportError(new XmaxException(46002, "SDK result is not a business code")); Check(rejected == 0);
         model.ReportError(new XmaxException(XmaxErrorCode.ApiError, "Generation Key rejected", apiCode: 46002)); Check(rejected == 0);
+        model.ReportError(new XmaxException(XmaxErrorCode.UploadError, "COS upload was rejected", httpStatus: 403));
+        Check(rejected == 0 && model.Error == AppText.Get("Reference image upload was rejected."));
         model.ReportError(new XmaxException(XmaxErrorCode.ApiError, "Session expired", httpStatus: 401)); Check(rejected == 1);
         return Task.CompletedTask;
     }),

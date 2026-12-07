@@ -26,7 +26,7 @@ Run the remaining commands from the `windows` directory.
 .\scripts\restore-sdk.ps1
 ```
 
-This downloads the published Xmax SDK **1.1.7** packages and verifies their SHA-256 checksums against [Directory.Build.props](Directory.Build.props). The app build restores the remaining NuGet packages using [NuGet.Config](NuGet.Config).
+This downloads the published Xmax SDK **1.1.8** packages and verifies their SHA-256 checksums against [Directory.Build.props](Directory.Build.props). The app build restores the remaining NuGet packages using [NuGet.Config](NuGet.Config).
 
 <br>
 

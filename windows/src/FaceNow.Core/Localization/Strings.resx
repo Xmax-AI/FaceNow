@@ -4758,4 +4758,8 @@ Generation is disabled</comment>
     <value>VB-CABLE is not available.</value>
     <comment>VB-CABLE is not available.</comment>
   </data>
+  <data xml:space="preserve" name="Text_27D2F2C64306343E">
+    <value>Reference image upload was rejected.</value>
+    <comment>Reference image upload was rejected.</comment>
+  </data>
 </root>

@@ -280,7 +280,7 @@ internal sealed partial class MainViewModel
                 item.UploadProgress = Math.Clamp((double)value.Completed / value.Total, 0, 1);
         });
         var uploaded = await UploadApprovedReferenceWithRetryAsync(
-            token => storage.UploadImageWithSafetyCheckAsync(path, progress: progress, cancellationToken: token),
+            token => storage.UploadImageAsync(path, safetyCheck: true, progress: progress, cancellationToken: token),
             cancellation
         );
         return uploaded.Url;

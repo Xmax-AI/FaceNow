@@ -41,12 +41,10 @@ public sealed partial class MainWindow
         var freePrompt = BuildHomeFreePrompt(dialog);
         freePrompt.VerticalAlignment = VerticalAlignment.Top;
         var content = new Grid { Height = 296, Children = { list, freePrompt } };
-        var error = Theme.RawText("", 12, "#DC2626");
-        error.TextWrapping = TextWrapping.Wrap;
         dialog.Body = new StackPanel
         {
             Spacing = 18,
-            Children = { title, categoryBar, content, error }
+            Children = { title, categoryBar, content }
         };
 
         string visibleMode = Model.HomeSelectedReference.Mode;
@@ -81,8 +79,6 @@ public sealed partial class MainWindow
             foreach (var tab in categoryTabs.Values)
                 tab.IsEnabled = Model.CanChooseHomeReference;
             list.IsEnabled = Model.CanChooseHomeReference;
-            error.Text = AppText.Get(Model.Error);
-            error.Visibility = Model.Error.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
 
         void ShowCategory(string mode)

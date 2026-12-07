@@ -10,7 +10,6 @@ import Combine
 import CoreMedia
 import CoreGraphics
 import Foundation
-import ImageIO
 import XmaxSDK
 import os
 
@@ -354,8 +353,8 @@ final class GenerationRepository: ObservableObject {
     /// Creates the SDK manager, allowing dependency-controlled construction.
     private let makeManager: (XmaxClient, RealtimeConfiguration, RealtimeMicrophoneAudioProcessor?) -> any XmaxRealtimeManaging
 
-    /// Uploads prepared reference pixels and returns the approved image URL.
-    private let uploadImage: (XmaxClient, Data, String, XmaxStorageProgressHandler?) async throws -> URL
+    /// Uploads a reference using SDK compression and returns the approved image URL.
+    private let uploadImage: (XmaxClient, Data, XmaxStorageProgressHandler?) async throws -> URL
 
     /// Creates the generation owner with shared credentials and injectable service factories.
     init(
@@ -363,16 +362,15 @@ final class GenerationRepository: ObservableObject {
         makeManager: @escaping (XmaxClient, RealtimeConfiguration, RealtimeMicrophoneAudioProcessor?) -> any XmaxRealtimeManaging = {
             $0.createRealtimeManager(options: $1, microphoneAudioProcessor: $2)
         },
-        uploadImage: @escaping (XmaxClient, Data, String, XmaxStorageProgressHandler?) async throws -> URL = {
+        uploadImage: @escaping (XmaxClient, Data, XmaxStorageProgressHandler?) async throws -> URL = {
             client,
             data,
-            name,
             progress in
             let storage = try client.createStorageManager()
-            return try await storage.uploadImageWithSafetyCheck(
+            return try await storage.uploadImage(
                 data,
-                fileName: name,
-                contentType: "image/jpeg",
+                safetyCheck: true,
+                compression: true,
                 progress: progress
             ).url
         }
@@ -1298,13 +1296,11 @@ final class GenerationRepository: ObservableObject {
         progress: XmaxStorageProgressHandler?
     ) async throws -> GenerationReference {
         guard let data = reference.thumbnailData else { throw CocoaError(.fileReadCorruptFile) }
-        let jpeg = try await Task.detached { try Self.jpegData(data) }.value
         try Task.checkCancellation()
         do {
             let url = try await uploadImage(
                 client,
-                jpeg,
-                (reference.name as NSString).deletingPathExtension + ".jpg",
+                data,
                 progress
             )
             try Task.checkCancellation()
@@ -1316,6 +1312,11 @@ final class GenerationRepository: ObservableObject {
             return approved
         } catch let error as XmaxError where error.code == .unsafeImage {
             throw XmaxError(code: .unsafeImage, message: GenerationStrings.errorReferenceImageRejected)
+        } catch let error as XmaxError where error.code == .mediaError && error.apiCode == nil {
+            throw XmaxError(
+                code: .mediaError,
+                message: GenerationStrings.errorUnableToDecodeReferenceImagePleaseChooseASupported
+            )
         }
     }
 
@@ -1727,93 +1728,6 @@ final class GenerationRepository: ObservableObject {
     ) async {
         await startup?.value
         await output.stop()
-    }
-
-    /// Preserves the original dimensions and uploads white-background JPEG at 0.9 quality to avoid black transparent areas.
-    nonisolated private static func jpegData(
-        _ data: Data
-    ) throws -> Data {
-        guard
-            let source = CGImageSourceCreateWithData(
-                data as CFData,
-                nil
-            ),
-            let properties = CGImageSourceCopyPropertiesAtIndex(
-                source,
-                0,
-                nil
-            ) as? [CFString: Any],
-            let width = properties[kCGImagePropertyPixelWidth] as? Int,
-            let height = properties[kCGImagePropertyPixelHeight] as? Int,
-            let image = CGImageSourceCreateThumbnailAtIndex(
-                source,
-                0,
-                [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: max(width, height),
-                ] as CFDictionary
-            ),
-            let context = CGContext(
-                data: nil,
-                width: image.width,
-                height: image.height,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-            )
-        else {
-            throw NSError(
-                domain: "XmaxCamera",
-                code: 1,
-                userInfo: [
-                    NSLocalizedDescriptionKey:
-                        GenerationStrings.errorUnableToDecodeReferenceImagePleaseChooseASupported
-                ]
-            )
-        }
-        context.setFillColor(
-            CGColor(
-                gray: 1,
-                alpha: 1
-            )
-        )
-        context.fill(
-            CGRect(
-                x: 0,
-                y: 0,
-                width: image.width,
-                height: image.height
-            )
-        )
-        context.draw(
-            image,
-            in: CGRect(
-                x: 0,
-                y: 0,
-                width: image.width,
-                height: image.height
-            )
-        )
-        let output = NSMutableData()
-        guard let flattened = context.makeImage(),
-            let destination = CGImageDestinationCreateWithData(
-                output,
-                "public.jpeg" as CFString,
-                1,
-                nil
-            )
-        else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        CGImageDestinationAddImage(
-            destination,
-            flattened,
-            [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary
-        )
-        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
-        return output as Data
     }
 }
 

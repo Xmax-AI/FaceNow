@@ -118,6 +118,8 @@ final class GenerationReferenceListView: Canvas, NSCollectionViewDataSource, NSC
                 make.height.equalTo(scroll.contentView)
             } else {
                 make.width.equalTo(scroll.contentView)
+                // The grid is already visible before AppKit measures its rows and updates the preferred height.
+                make.height.greaterThanOrEqualTo(scroll.contentView)
                 make.height.equalTo(0).priority(490)
             }
         }

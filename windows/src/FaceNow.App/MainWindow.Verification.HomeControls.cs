@@ -138,6 +138,14 @@ public sealed partial class MainWindow
         var closeOrigin = close.TransformToVisual(card).TransformPoint(default);
         Check(AutomationProperties.GetIsDialog(modalView) && !scroller.IsHitTestVisible,
             "The catalog must block interaction with the home page while open.");
+        Model.ReportError(new XmaxException(XmaxErrorCode.UploadError, "COS upload was rejected", httpStatus: 403));
+        string uploadError = AppText.Get("Reference image upload was rejected.");
+        Check(toast.Message == uploadError && toast.NotificationStyle == ToastStyle.Error &&
+            root.Children.IndexOf(toast) > root.Children.IndexOf(modalView),
+            "A reference upload error must show a toast above the open catalog.");
+        Check(!CameraUsageDescendants(catalog).OfType<TextBlock>().Any(text => text.Text == uploadError),
+            "A reference upload error must not be repeated as inline text.");
+        Model.ClearError();
         Check(close.Content is Glyph { Kind: "close", Width: 24, Height: 24 } && close.ActualWidth >= 40 &&
             closeOrigin.X > card.ActualWidth / 2 &&
             closeOrigin.Y >= 0 && closeOrigin.Y < card.ActualHeight / 4,

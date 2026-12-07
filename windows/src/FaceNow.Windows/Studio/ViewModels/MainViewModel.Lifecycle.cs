@@ -101,8 +101,8 @@ internal sealed partial class MainViewModel
         var rejectedKey = insufficient ? null : RejectedGenerationKey(failure);
         if (endsSession || insufficient || rejectedKey is not null)
             _ = StopAsync(rejectedKey);
-        // Account-level HTTP failures still revalidate the session.
-        if (!insufficient && generationAccess is not null && failure is XmaxException sdk
+        // Only account-level HTTP failures revalidate the session. COS can independently reject a PUT.
+        if (!insufficient && generationAccess is not null && failure is XmaxException { Code: not XmaxErrorCode.UploadError } sdk
             && sdk.ApiCode != GenerationFailure.RejectedApiKeyCode && sdk.HttpStatus is 401 or 403)
             AuthenticationRejected?.Invoke();
     }
@@ -111,6 +111,8 @@ internal sealed partial class MainViewModel
         Exception failure
     ) => failure switch
     {
+        XmaxException { Code: XmaxErrorCode.UploadError, Message: "COS upload was rejected" } =>
+            "Reference image upload was rejected.",
         XmaxException { Code: XmaxErrorCode.UnsafeImage } =>
             "This reference image did not pass the safety check. Choose a different image.",
         XmaxException { Message: "Xmax API returned invalid JSON", HttpStatus: > 0 } sdk =>

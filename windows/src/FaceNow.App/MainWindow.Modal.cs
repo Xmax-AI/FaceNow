@@ -22,7 +22,7 @@ public sealed partial class MainWindow
         modalView = view;
         view.DismissRequested += async () => await CloseModalAsync(view);
         scroller.IsHitTestVisible = false;
-        root.Children.Add(view);
+        root.Children.Insert(root.Children.IndexOf(toast), view);
     }
 
     private async Task<bool> CloseModalAsync(ModalView view)
