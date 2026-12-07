@@ -2599,7 +2599,7 @@
 			repositoryURL = "https://github.com/Xmax-AI/XmaxSDK-MacOS.git";
 			requirement = {
 				kind = exactVersion;
-				version = 1.1.9;
+				version = 1.1.10;
 			};
 		};
 		06E5DCD8336A673EB16B1BDF /* XCRemoteSwiftPackageReference "HandyJSON" */ = {

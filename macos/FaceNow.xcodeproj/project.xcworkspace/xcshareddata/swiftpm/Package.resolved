@@ -104,8 +104,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Xmax-AI/XmaxSDK-MacOS.git",
       "state" : {
-        "revision" : "fd88fdf018a69e886cef175c700009d6684b57ed",
-        "version" : "1.1.9"
+        "revision" : "295f70eaa258beb1654a8ca1c18bfdae3f62484b",
+        "version" : "1.1.10"
       }
     }
   ],
