@@ -244,6 +244,7 @@ final class GenerationWorkspaceView: Canvas {
         localPanel.update(
             track: localTrack,
             contentMode: previewContentMode(for: localTrack?.videoFormat),
+            mirrored: !generationRepo.usesVideoFile,
             message: "",
             statistics: statistics.localStatisticsPanels,
             visible: generationRepo.statisticsVisible
@@ -256,6 +257,7 @@ final class GenerationWorkspaceView: Canvas {
         resultPanel.update(
             track: remoteTrack,
             contentMode: previewContentMode(for: remoteTrack?.videoFormat),
+            mirrored: !generationRepo.usesVideoFile,
             message: placeholder,
             statistics: statistics.remoteStatisticsPanels,
             visible: generationRepo.statisticsVisible

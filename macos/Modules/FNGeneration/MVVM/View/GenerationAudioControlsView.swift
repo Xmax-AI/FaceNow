@@ -31,6 +31,17 @@ final class GenerationAudioControlsView: Canvas {
         return view
     }()
 
+    /// Shows the source filename in place of microphone controls during file playback.
+    private lazy var videoFileLabel: NSTextField = {
+        let view = NSTextField(labelWithString: "")
+        view.font = .systemFont(ofSize: 13, weight: .medium)
+        view.textColor = Palette.secondary
+        view.lineBreakMode = .byTruncatingMiddle
+        view.maximumNumberOfLines = 1
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return view
+    }()
+
     /// Displays live input strength beside the selected microphone.
     private lazy var inputLevel: GenerationInputLevelView = {
         let view = GenerationInputLevelView()
@@ -61,7 +72,12 @@ final class GenerationAudioControlsView: Canvas {
         super.init(color: .white, radius: 16)
         layer?.borderWidth = 1
         layer?.borderColor = Palette.border.cgColor
-        [microphonePicker, inputLevel, adjustmentButton].forEach(addSubview)
+        [microphonePicker, inputLevel, videoFileLabel, adjustmentButton].forEach(addSubview)
+        videoFileLabel.snp.makeConstraints { make in
+            make.leading.equalToSuperview().inset(16)
+            make.centerY.equalToSuperview()
+            make.trailing.lessThanOrEqualTo(adjustmentButton.snp.leading).offset(-16)
+        }
         microphonePicker.snp.makeConstraints { make in
             make.leading.equalToSuperview().offset(Self.contentInset)
             make.top.bottom.equalToSuperview().inset(Self.contentInset)
@@ -92,7 +108,14 @@ final class GenerationAudioControlsView: Canvas {
 
     /// Reflects selection and adjustment availability independently of meter updates.
     func update() {
-        microphonePicker.update()
+        let fileName = viewModel.videoFileName
+        videoFileLabel.isHidden = fileName == nil
+        if videoFileLabel.stringValue != (fileName ?? "") {
+            videoFileLabel.stringValue = fileName ?? ""
+            videoFileLabel.toolTip = fileName
+        }
+        microphonePicker.isHidden = fileName != nil
+        if fileName == nil { microphonePicker.update() }
         updateInputLevelVisibility()
         adjustmentButton.isEnabled = viewModel.canAdjust
         if !viewModel.canAdjust { closePopovers() }

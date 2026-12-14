@@ -11,7 +11,7 @@ import XmaxSDK
 @MainActor
 final class HomeCameraRotationView: Canvas {
 
-    private(set) var rotation: CameraRotation = .degrees0
+    private(set) var rotation: RealtimeCameraRotation = .rotation0
     private var popover: NSPopover?
     private lazy var button: Button = {
         let view = Button("0°", style: .plain)
@@ -63,8 +63,8 @@ final class HomeCameraRotationView: Canvas {
         card.snp.makeConstraints { make in make.width.equalTo(88) }
         var previous: Button?
         var controls: [Button] = []
-        for choice in CameraRotation.allCases {
-            let row = HomeRotationChoiceButton(title: "\(choice.rawValue)°", isCurrent: choice == rotation)
+        for choice in RealtimeCameraRotation.allCases {
+            let row = HomeRotationChoiceButton(title: "\(choice.degrees)°", isCurrent: choice == rotation)
             row.font = Typography.font(size: 13.5, weight: .medium)
             row.foregroundColor = .white
             row.cornerRadius = 8
@@ -78,7 +78,7 @@ final class HomeCameraRotationView: Canvas {
             row.onClick = { [weak self] in
                 guard let self else { return }
                 self.rotation = choice
-                self.button.title = "\(choice.rawValue)°"
+                self.button.title = "\(choice.degrees)°"
                 self.button.setAccessibilityValue(self.button.title)
                 self.snp.updateConstraints { make in make.width.equalTo(self.button.preferredWidth) }
                 self.closePicker()
@@ -93,7 +93,7 @@ final class HomeCameraRotationView: Canvas {
                 } else {
                     make.top.equalToSuperview().inset(5)
                 }
-                if choice == CameraRotation.allCases.last {
+                if choice == RealtimeCameraRotation.allCases.last {
                     make.bottom.equalToSuperview().inset(5)
                 }
             }
@@ -117,7 +117,7 @@ final class HomeCameraRotationView: Canvas {
         popover = picker
         picker.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
         picker.contentViewController?.view.window?.makeFirstResponder(
-            controls[CameraRotation.allCases.firstIndex(of: rotation) ?? 0]
+            controls[RealtimeCameraRotation.allCases.firstIndex(of: rotation) ?? 0]
         )
     }
 }

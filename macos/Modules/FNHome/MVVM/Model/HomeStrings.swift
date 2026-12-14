@@ -274,7 +274,7 @@ enum HomeStrings {
         Localization.string(
             "about.model_title",
             table: "Home",
-            defaultValue: "Meet Xmax X2.1"
+            defaultValue: "Meet Xmax X2.2"
         )
     }
 
@@ -284,7 +284,7 @@ enum HomeStrings {
             "about.model_introduction",
             table: "Home",
             defaultValue:
-                "Xmax X2.1 is the real-time video generation model behind FaceNow and one of the world's leading general-purpose video editing models. It can reshape character appearances, outfits, and visual styles in real time, combining high-fidelity visuals with the fastest response and lowest usage costs in its class to make real-time video applications commercially viable at scale."
+                "Xmax X2.2 is the real-time video generation model behind FaceNow and one of the world's leading general-purpose video editing models. It can reshape character appearances, outfits, and visual styles in real time, combining high-fidelity visuals with the fastest response and lowest usage costs in its class to make real-time video applications commercially viable at scale."
         )
     }
 
@@ -396,7 +396,7 @@ enum HomeStrings {
             "about.partnership_detail",
             table: "Home",
             defaultValue:
-                "Beyond video meetings, Xmax X2.1 can power live streaming, virtual try-on for e-commerce, and other interactive video products. Related applications have received positive feedback at industry showcases and from partners. If you would like to integrate real-time video generation into your own app, contact us to learn about integration options and technical support."
+                "Beyond video meetings, Xmax X2.2 can power live streaming, virtual try-on for e-commerce, and other interactive video products. Related applications have received positive feedback at industry showcases and from partners. If you would like to integrate real-time video generation into your own app, contact us to learn about integration options and technical support."
         )
     }
 

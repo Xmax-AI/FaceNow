@@ -17,8 +17,8 @@ final class OnboardingLandingView: Canvas {
     /// The first-launch content supplied by the module's data boundary.
     @Injected(\.onboardingRepo) private var onboardingRepo: OnboardingRepository
 
-    /// Starts capture with the chosen resolution and appearance.
-    var onStart: ((RealtimeVideoFormat, GenerationReference, CameraRotation) -> Void)?
+    /// Starts generation with the chosen input and current appearance.
+    var onStart: ((GenerationRepository.Input, GenerationReference) -> Void)?
 
     /// Reports a reference image that could not be imported or approved.
     var onReferenceImportError: ((String) -> Void)?
@@ -92,8 +92,10 @@ final class OnboardingLandingView: Canvas {
     var onReferenceImported: ((GenerationMode) -> Void)?
     private var referenceObservation: AnyCancellable?
     private var referenceImport: Task<Void, Never>?
-    private var referencePanel: NSOpenPanel?
     private var isStarting = false
+
+    /// Only one file sheet can be active for the landing page at a time.
+    private var filePanel: NSOpenPanel?
 
     private lazy var appearancePicker: NSView = {
         let view = NSView()
@@ -128,8 +130,37 @@ final class OnboardingLandingView: Canvas {
             guard let self, self.referenceModel.canEdit,
                 let index = self.resolutionPicker.selectedIndex, let format = self.cameraFormats[index]
             else { return }
-            self.onStart?(format, self.referenceModel.selected, self.rotationPicker.rotation)
+            self.onStart?(
+                .camera(videoFormat: format, rotation: self.rotationPicker.rotation),
+                self.referenceModel.selected
+            )
         }
+        return view
+    }()
+
+    /// Opens the local video picker beside Start Camera.
+    private lazy var videoFileButton: Button = {
+        let view = Button(style: .plain)
+        view.symbolName = "arrow.up"
+        view.iconSize = 20
+        view.centersSymbolVisually = true
+        view.foregroundColor = Palette.videoControlText
+        view.layer?.backgroundColor = Palette.videoControlSurface.cgColor
+        view.layer?.borderColor = Palette.videoControlBorder.cgColor
+        view.layer?.borderWidth = 1
+        view.hoverBackgroundColor = Palette.videoControlHover
+        view.toolTip = OnboardingStrings.landingUploadVideo
+        view.setAccessibilityLabel(OnboardingStrings.landingUploadVideo)
+        view.onClick = { [weak self] in self?.chooseLocalVideo() }
+        return view
+    }()
+
+    /// Centers both input actions as one row above the device selectors.
+    private lazy var startActions: NSStackView = {
+        let view = NSStackView(views: [startButton, videoFileButton])
+        view.orientation = .horizontal
+        view.alignment = .centerY
+        view.spacing = 10
         return view
     }()
 
@@ -229,7 +260,7 @@ final class OnboardingLandingView: Canvas {
         super.init()
         [titleLabel, setupReminder, checkerboard, copyright].forEach(addSubview)
         [startControls, serviceNotice].forEach(checkerboard.addSubview)
-        [startButton, inputPickers, formatPickers, appearancePicker].forEach(startControls.addSubview)
+        [startActions, inputPickers, formatPickers, appearancePicker].forEach(startControls.addSubview)
         configureLayout()
         referenceObservation = referenceModel.objectWillChange.sink { [weak self] in
             DispatchQueue.main.async { [weak self] in self?.updateReferenceSelection() }
@@ -327,13 +358,16 @@ final class OnboardingLandingView: Canvas {
     /// Keeps unavailable starts clickable for coordinator feedback while blocking duplicate startup requests.
     func update(
         isStarting: Bool,
+        usesVideoFile: Bool,
         canStart: Bool,
         unavailableMessage: String
     ) {
         let startingChanged = self.isStarting != isStarting
         self.isStarting = isStarting
-        startButton.title = isStarting ? OnboardingStrings.landingStarting : OnboardingStrings.landingStartCamera
-        startButton.loading = isStarting
+        let startingCamera = isStarting && !usesVideoFile
+        startButton.title = startingCamera ? OnboardingStrings.landingStarting : OnboardingStrings.landingStartCamera
+        startButton.loading = startingCamera
+        videoFileButton.loading = isStarting && usesVideoFile
         startButton.toolTip = canStart ? OnboardingStrings.landingStartCamera : unavailableMessage
         if startingChanged {
             referenceModel.isStarting = isStarting
@@ -346,11 +380,11 @@ final class OnboardingLandingView: Canvas {
     }
 
     /// Clears account-owned drafts and rejects late upload completion after navigation.
-    func resetReferenceSelection() {
+    func resetMediaSelection() {
         referenceImport?.cancel()
         referenceImport = nil
-        referencePanel?.cancel(nil)
-        referencePanel = nil
+        filePanel?.cancel(nil)
+        filePanel = nil
         referenceModel.reset()
         updateReferenceSelection()
     }
@@ -364,22 +398,45 @@ final class OnboardingLandingView: Canvas {
         )
         moreReferences.isEnabled = referenceModel.canEdit
         startButton.isEnabled = referenceModel.canEdit
+        videoFileButton.isEnabled = referenceModel.canEdit
+    }
+
+    /// Presents a single-file sheet and ignores responses after an account or page change.
+    private func chooseFile(
+        allowedContentTypes: [UTType],
+        onSelection: @escaping (URL) -> Void
+    ) {
+        guard referenceModel.canEdit, filePanel == nil, let window, window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = allowedContentTypes
+        panel.allowsMultipleSelection = false
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        filePanel = panel
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, self.filePanel === panel else { return }
+            self.filePanel = nil
+            guard response == .OK, let url = panel.url, url.isFileURL,
+                self.referenceModel.canEdit, !self.isHiddenOrHasHiddenAncestor
+            else { return }
+            onSelection(url)
+        }
+    }
+
+    /// Hands the original file URL to the SDK flow without applying camera format or rotation.
+    private func chooseLocalVideo() {
+        chooseFile(allowedContentTypes: [.movie, .video]) { [weak self] url in
+            guard let self else { return }
+            self.onStart?(.videoFile(url), self.referenceModel.selected)
+        }
     }
 
     /// The native sheet grants file access while the categorized modal remains mounted.
     func chooseReferenceImage(
         mode: GenerationMode
     ) {
-        guard referenceModel.canEdit, referencePanel == nil, let window else { return }
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        referencePanel = panel
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard let self, self.referencePanel === panel else { return }
-            self.referencePanel = nil
-            guard response == .OK, let url = panel.url, self.referenceModel.canEdit else { return }
+        chooseFile(allowedContentTypes: [.image]) { [weak self] url in
+            guard let self else { return }
             self.referenceImport = Task { [weak self] in
                 guard let self else { return }
                 let imported = await self.referenceModel.importImage(at: url, mode: mode)
@@ -444,14 +501,20 @@ final class OnboardingLandingView: Canvas {
             make.centerY.equalToSuperview().priority(490)
             make.bottom.lessThanOrEqualTo(serviceNotice.snp.top).offset(-12)
         }
-        startButton.snp.makeConstraints { make in
+        startActions.snp.makeConstraints { make in
             make.centerX.top.equalToSuperview()
+        }
+        startButton.snp.makeConstraints { make in
             make.width.equalTo(200)
             make.height.equalTo(54)
         }
+        videoFileButton.snp.makeConstraints { make in
+            make.height.equalTo(startButton.snp.height)
+            make.width.equalTo(videoFileButton.snp.height)
+        }
         inputPickers.snp.makeConstraints { make in
             make.centerX.equalToSuperview()
-            make.top.equalTo(startButton.snp.bottom).offset(16)
+            make.top.equalTo(startActions.snp.bottom).offset(16)
             make.leading.greaterThanOrEqualToSuperview().offset(16)
             make.trailing.lessThanOrEqualToSuperview().inset(16)
         }
@@ -597,6 +660,7 @@ final class OnboardingLandingView: Canvas {
             make.width.equalTo(buttonWidth)
             make.height.equalTo(buttonHeight)
         }
+        videoFileButton.layer?.cornerRadius = buttonHeight / 2
         let text = onboardingRepo.serviceNotice
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center

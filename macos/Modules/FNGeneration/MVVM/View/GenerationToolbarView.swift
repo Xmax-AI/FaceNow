@@ -20,8 +20,15 @@ final class GenerationToolbarView: Canvas {
     /// Opens the centered live translation configuration.
     var onConfigureTranslation: (() -> Void)?
 
-    /// Lets the header place statistics at the start of the generation controls.
-    var statisticsControl: NSView { statisticsButton }
+    /// Keeps statistics next to interpolation when camera input hides the playback control.
+    private(set) lazy var monitoringControls: NSStackView = {
+        let view = NSStackView(views: [statisticsButton, volumeButton])
+        view.orientation = .horizontal
+        view.alignment = .centerY
+        view.spacing = ToolbarControlMetrics.spacing
+        view.detachesHiddenViews = true
+        return view
+    }()
 
     /// Lets the header place interpolation before the other result controls.
     var interpolationControl: ToolbarButton { interpolationButton }
@@ -45,6 +52,26 @@ final class GenerationToolbarView: Canvas {
         view.onClick = { [weak self] in self?.generationRepo.statisticsVisible.toggle() }
         return view
     }()
+
+    /// Opens the local playback slider independently of the meeting output controls.
+    private lazy var volumeButton: ToolbarButton = {
+        let view = ToolbarButton(
+            content: .icon(.vector(.muted), accessibilityLabel: GenerationStrings.monitoringVolume),
+            role: .menu,
+            tone: .accent
+        )
+        view.toolTip = GenerationStrings.monitoringVolume
+        view.onClick = { [weak self] in self?.toggleVolumePopover() }
+        return view
+    }()
+
+    /// Holds the transient slider while the generation toolbar is visible.
+    private var volumePopover: NSPopover?
+
+    /// The SDK uses whole percentage points for remote audio playback.
+    private var monitoringPercent: Int {
+        Int((generationRepo.remoteAudioVolume * 100).rounded())
+    }
 
     /// Toggles SDK frame interpolation and displays its pending state.
     private lazy var interpolationButton: ToolbarButton = {
@@ -148,6 +175,7 @@ final class GenerationToolbarView: Canvas {
         statisticsButton.setAccessibilityValue(
             generationRepo.statisticsVisible ? GenerationStrings.on : GenerationStrings.off
         )
+        updateVolume()
         interpolationButton.isSelected = generationRepo.interpolationEnabled
         interpolationButton.isLoading = generationRepo.interpolationSwitching
         interpolationButton.isEnabled = !generationRepo.isBusy
@@ -175,16 +203,81 @@ final class GenerationToolbarView: Canvas {
         }
     }
 
+    /// Reflects mute and playback level, including a rejected SDK adjustment.
+    private func updateVolume() {
+        let available = generationRepo.sessionActive && generationRepo.usesVideoFile && !generationRepo.isClosing
+        volumeButton.isHidden = !available
+        guard available else {
+            closeVolumePopover()
+            return
+        }
+        let percent = monitoringPercent
+        let icon: Icon.Kind = percent == 0 ? .muted : percent <= 50 ? .volumeLow : .volume
+        volumeButton.content = .icon(.vector(icon), accessibilityLabel: GenerationStrings.monitoringVolume)
+        volumeButton.isSelected = percent > 0
+        volumeButton.setAccessibilityValue(GenerationStrings.volumePercentage(value: percent))
+        if let content = volumePopover?.contentViewController?.view as? GenerationMonitoringVolumeView {
+            content.update(percent: percent)
+        }
+    }
+
+    /// Opening the slider never changes the current session's volume.
+    private func toggleVolumePopover() {
+        if volumePopover?.isShown == true {
+            closeVolumePopover()
+            return
+        }
+        guard volumeButton.isEnabled, volumeButton.window != nil, !volumeButton.isHiddenOrHasHiddenAncestor else {
+            return
+        }
+        let content = GenerationMonitoringVolumeView(percent: monitoringPercent)
+        content.onChange = { [weak self] volume in self?.generationRepo.setRemoteAudioVolume(volume) }
+        let controller = NSViewController()
+        controller.view = content
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        popover.appearance = NSAppearance(named: .aqua)
+        popover.contentViewController = controller
+        popover.contentSize = content.fittingSize
+        volumePopover = popover
+        popover.show(
+            relativeTo: volumeButton.bounds,
+            of: volumeButton,
+            preferredEdge: .maxY
+        )
+    }
+
+    /// Releases the popover without cancelling the last edit.
+    private func closeVolumePopover() {
+        volumePopover?.close()
+        volumePopover = nil
+    }
+
+    /// Closes the slider when leaving generation.
+    override func viewDidHide() {
+        super.viewDidHide()
+        closeVolumePopover()
+    }
+
+    /// Detaches the slider when the containing window closes.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { closeVolumePopover() }
+    }
+
     /// Shows setup progress while keeping the configuration entry available.
     private func updateTranslation() {
         let state = generationRepo.translationState
-        translationButton.isEnabled = generationRepo.sessionActive && !generationRepo.isClosing
+        translationButton.isEnabled = generationRepo.sessionActive && !generationRepo.isClosing && !generationRepo.usesVideoFile
         translationButton.isSelected = state != .off
         translationButton.content = .labeled(
             state == .downloadingLanguages ? GenerationStrings.translationDownloadingLanguages : GenerationStrings.translation,
             icon: .system("captions.bubble")
         )
-        let status = GenerationTranslationViewModel.status(for: generationRepo).detail
+        let status = generationRepo.usesVideoFile
+            ? GenerationStrings.translationUnavailableForVideo
+            : GenerationTranslationViewModel.status(for: generationRepo).detail
         translationButton.isLoading = state == .preparing || state == .waitingForMicrophone || state == .downloadingLanguages
         translationButton.toolTip = status
         translationButton.setAccessibilityValue(status)

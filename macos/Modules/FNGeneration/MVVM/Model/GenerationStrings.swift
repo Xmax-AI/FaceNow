@@ -73,6 +73,24 @@ enum GenerationStrings {
         )
     }
 
+    /// Shown when the SDK cannot open a selected local video.
+    static var errorOpenVideo: String {
+        Localization.string(
+            "error.open_video",
+            table: "Generation",
+            defaultValue: "Couldn’t open this video. Choose a readable video in a supported format."
+        )
+    }
+
+    /// Tooltip for live translation when a video file supplies the audio.
+    static var translationUnavailableForVideo: String {
+        Localization.string(
+            "translation.unavailable_for_video",
+            table: "Generation",
+            defaultValue: "Live translation requires microphone input."
+        )
+    }
+
     /// Names the live translation configuration.
     static var translation: String {
         Localization.string(

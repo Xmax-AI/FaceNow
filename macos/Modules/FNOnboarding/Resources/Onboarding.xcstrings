@@ -1801,6 +1801,24 @@
         }
       }
     },
+    "landing.upload_video" : {
+      "comment" : "Tooltip and accessibility label for the local video button beside Start Camera.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upload Video"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上传视频"
+          }
+        }
+      }
+    },
     "notice.activate_camera" : {
       "comment" : "Localized page text; preserve all placeholders and product names.",
       "extractionState" : "manual",

@@ -212,7 +212,7 @@ final class GenerationAdjustmentPopoverView: Canvas, NSTextFieldDelegate {
     init() {
         super.init(color: .white, radius: 16)
         [
-            heading, closeButton, echoSection, automaticTitle, enabledBadge, automaticDescription,
+            heading, closeButton, automaticTitle, enabledBadge, automaticDescription,
             separator,
             manualTitle, manualDescription, offsetSlider, earlierLabel, offsetLabel,
             laterLabel, valueTitle, inputContainer, resetButton,
@@ -247,12 +247,20 @@ final class GenerationAdjustmentPopoverView: Canvas, NSTextFieldDelegate {
             make.centerY.equalTo(heading)
             make.size.equalTo(30)
         }
-        echoSection.snp.makeConstraints { make in
-            make.top.equalTo(heading.snp.bottom).offset(24)
-            make.leading.trailing.equalToSuperview().inset(24)
+        let usesMicrophone = viewModel.videoFileName == nil
+        if usesMicrophone {
+            addSubview(echoSection)
+            echoSection.snp.makeConstraints { make in
+                make.top.equalTo(heading.snp.bottom).offset(24)
+                make.leading.trailing.equalToSuperview().inset(24)
+            }
         }
         automaticTitle.snp.makeConstraints { make in
-            make.top.equalTo(echoSection.snp.bottom).offset(18)
+            if usesMicrophone {
+                make.top.equalTo(echoSection.snp.bottom).offset(18)
+            } else {
+                make.top.equalTo(heading.snp.bottom).offset(24)
+            }
             make.leading.equalToSuperview().inset(24)
         }
         enabledBadge.snp.makeConstraints { make in
@@ -544,6 +552,94 @@ private final class GenerationEchoCancellationView: NSView {
 
     @objc private func changeDevice() {
         settings.selectDevice(devicePicker.selectedItem?.representedObject as? String)
+    }
+}
+
+/// Controls the local playback of generated audio for the current session.
+@MainActor
+final class GenerationMonitoringVolumeView: Canvas {
+
+    /// Reports normalized volume only for user edits.
+    var onChange: ((Float) -> Void)?
+
+    /// Displays the current playback level alongside the heading.
+    private lazy var valueLabel: NSTextField = {
+        let view = NSTextField(labelWithString: "")
+        view.font = .systemFont(ofSize: 14, weight: .medium)
+        view.textColor = Palette.accent
+        view.alignment = .right
+        return view
+    }()
+
+    /// Tracks percent changes using the same styling as the meeting output slider.
+    private lazy var slider: NSSlider = {
+        let view = NSSlider()
+        view.cell = GenerationAdjustmentSliderCell()
+        view.minValue = 0
+        view.maxValue = 100
+        view.isContinuous = true
+        view.target = self
+        view.action = #selector(volumeChanged)
+        view.setAccessibilityLabel(GenerationStrings.monitoringVolume)
+        view.setAccessibilityHelp(GenerationStrings.monitoringVolumeDescription)
+        return view
+    }()
+
+    /// Sizes the transient card around localized content.
+    init(
+        percent: Int
+    ) {
+        super.init(color: .white)
+        let title = NSTextField(labelWithString: GenerationStrings.monitoringVolume)
+        title.font = .systemFont(ofSize: 14, weight: .semibold)
+        title.textColor = Palette.text
+        let detail = NSTextField(wrappingLabelWithString: GenerationStrings.monitoringVolumeDescription)
+        detail.font = .systemFont(ofSize: 12)
+        detail.textColor = Palette.secondary
+        detail.preferredMaxLayoutWidth = 260
+        [title, valueLabel, slider, detail].forEach(addSubview)
+        title.snp.makeConstraints { make in
+            make.top.leading.equalToSuperview().inset(16)
+            make.trailing.lessThanOrEqualTo(valueLabel.snp.leading).offset(-8)
+        }
+        valueLabel.snp.makeConstraints { make in
+            make.lastBaseline.equalTo(title.snp.lastBaseline)
+            make.trailing.equalToSuperview().inset(16)
+        }
+        slider.snp.makeConstraints { make in
+            make.top.equalTo(title.snp.bottom).offset(10)
+            make.leading.trailing.equalToSuperview().inset(16)
+            make.height.equalTo(24)
+        }
+        detail.snp.makeConstraints { make in
+            make.top.equalTo(slider.snp.bottom).offset(8)
+            make.leading.trailing.bottom.equalToSuperview().inset(16)
+            make.width.equalTo(detail.preferredMaxLayoutWidth)
+        }
+        update(percent: percent)
+    }
+
+    /// Storyboard decoding is unsupported for this programmatic view.
+    required init?(
+        coder: NSCoder
+    ) { fatalError("init(coder:) has not been implemented") }
+
+    /// Keeps the slider synchronized without interrupting native tracking.
+    func update(
+        percent: Int
+    ) {
+        if Int(slider.doubleValue.rounded()) != percent { slider.integerValue = percent }
+        let value = GenerationStrings.volumePercentage(value: percent)
+        guard valueLabel.stringValue != value else { return }
+        valueLabel.stringValue = value
+        slider.setAccessibilityValueDescription(value)
+    }
+
+    /// Updates the readout immediately, even during continuous pointer tracking.
+    @objc private func volumeChanged() {
+        let percent = Int(slider.doubleValue.rounded())
+        update(percent: percent)
+        onChange?(Float(percent) / 100)
     }
 }
 

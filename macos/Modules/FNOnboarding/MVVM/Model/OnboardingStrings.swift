@@ -993,6 +993,15 @@ enum OnboardingStrings {
         )
     }
 
+    /// Tooltip and accessibility label for the local video button.
+    static var landingUploadVideo: String {
+        Localization.string(
+            "landing.upload_video",
+            table: "Onboarding",
+            defaultValue: "Upload Video"
+        )
+    }
+
     /// Displayed text in Modules/FNOnboarding/MVVM/View/OnboardingLandingView.swift.
     static var on: String {
         Localization.string(

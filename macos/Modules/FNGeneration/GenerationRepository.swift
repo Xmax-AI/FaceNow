@@ -17,6 +17,20 @@ import os
 @MainActor
 final class GenerationRepository: ObservableObject {
 
+    /// The camera controls apply only to physical capture. File geometry comes from the SDK.
+    enum Input {
+        case camera(videoFormat: RealtimeVideoFormat, rotation: RealtimeCameraRotation)
+        case videoFile(URL)
+
+        /// Keep live capture quiet to prevent feedback and play file results by default.
+        var initialMonitoringVolume: Float {
+            switch self {
+            case .camera: 0
+            case .videoFile: 1
+            }
+        }
+    }
+
     /// The session-local state of the live translation toggle.
     enum TranslationState {
         case off
@@ -35,10 +49,10 @@ final class GenerationRepository: ObservableObject {
     /// Persists the camera model independently in each edition.
     private static let modelPreference = "generation.model"
 
-    /// The model selected for the next camera session.
+    /// The model selected for the next camera session, defaulting to X2.2.
     @Published private(set) var model =
         UserDefaults.standard.string(forKey: GenerationRepository.modelPreference)
-        .flatMap(RealtimeModel.init(rawValue:)) ?? RealtimeModel.x2_1
+        .flatMap(RealtimeModel.init(rawValue:)) ?? RealtimeModel.x2_2
 
     /// Whether diagnostic panels are visible; collection remains independent.
     @Published var statisticsVisible = false
@@ -76,7 +90,7 @@ final class GenerationRepository: ObservableObject {
 
     /// The SDK input selection corresponding to the saved picker choice.
     private var selectedMicrophone: RealtimeMicrophone {
-        microphoneID.isEmpty || microphoneID == Self.disabledMicrophoneID
+        usesVideoFile || microphoneID.isEmpty || microphoneID == Self.disabledMicrophoneID
             ? .disabled : .device(id: microphoneID)
     }
 
@@ -200,7 +214,7 @@ final class GenerationRepository: ObservableObject {
 
     /// Allows startup selection or a runtime microphone change while other generation work is idle.
     var canChangeMicrophone: Bool {
-        !isBusy && !isClosing && !microphoneSwitching
+        !usesVideoFile && !isBusy && !isClosing && !microphoneSwitching
             && (!sessionActive || [.ready, .connected, .generating].contains(state.connectionState))
     }
 
@@ -214,7 +228,13 @@ final class GenerationRepository: ObservableObject {
         didSet { synchronizeEchoCancellation() }
     }
 
-    /// The local camera stream retained through preview and asynchronous cleanup.
+    /// Identifies the current file input without retaining its sandbox URL after SDK handoff.
+    @Published private(set) var videoFileName: String?
+
+    /// File sessions use the video's audio track instead of the saved physical microphone.
+    var usesVideoFile: Bool { videoFileName != nil }
+
+    /// The local input stream retained through preview and asynchronous cleanup.
     @Published private(set) var localStream: RealtimeMediaStream?
 
     /// The generated result stream currently bound to the result preview.
@@ -266,6 +286,9 @@ final class GenerationRepository: ObservableObject {
 
     /// The remote playback volume in the range zero through one.
     @Published private(set) var remoteAudioVolume: Float = 0
+
+    /// Serializes slider changes so the latest requested volume wins.
+    private var monitoringAdjustment: Task<Void, Never>?
 
     /// The signed audio offset for meeting output; positive delays audio and negative delays video.
     @Published private(set) var audioSyncOffsetMilliseconds = min(
@@ -636,7 +659,7 @@ final class GenerationRepository: ObservableObject {
 
     /// Applies an explicit choice and reports whether a new translation started preparing.
     func toggleTranslation() -> Bool {
-        guard sessionActive, !isClosing, Self.supportsTranslation else { return false }
+        guard sessionActive, !usesVideoFile, !isClosing, Self.supportsTranslation else { return false }
         if translationState != .off {
             UserDefaults.standard.set(false, forKey: Self.translationEnabledPreference)
             stopTranslation()
@@ -883,11 +906,10 @@ final class GenerationRepository: ObservableObject {
         } ?? VirtualCameraConfiguration.videoFormat
     }
 
-    /// Creates and binds camera preview before starting generation when the SDK reports ready.
+    /// Prepares one local input and starts generation when its SDK stream is ready.
     func start(
-        videoFormat: RealtimeVideoFormat,
+        input: Input,
         initialReference: GenerationReference,
-        rotation: CameraRotation = .degrees0,
         requestedAt: UInt64 = DispatchTime.now().uptimeNanoseconds
     ) async {
         guard !isClosing else {
@@ -898,15 +920,20 @@ final class GenerationRepository: ObservableObject {
         guard initialReference.uploadState == .ready,
             initialReference.thumbnailData == nil || !initialReference.referencePath.isEmpty
         else { return }
-        virtualCameraRepo.prepareCameraInputs()
-        guard virtualCameraRepo.canStartSession else {
-            errorMessage = virtualCameraRepo.startUnavailableMessage
-            return
-        }
-        refreshCameras()
-        guard !cameraID.isEmpty else {
-            errorMessage = GenerationStrings.errorConnectAPhysicalCameraAndSelectItFromThe
-            return
+        switch input {
+        case .camera:
+            virtualCameraRepo.prepareCameraInputs()
+            guard virtualCameraRepo.canStartSession else {
+                errorMessage = virtualCameraRepo.startUnavailableMessage
+                return
+            }
+            refreshCameras()
+            guard !cameraID.isEmpty else {
+                errorMessage = GenerationStrings.errorConnectAPhysicalCameraAndSelectItFromThe
+                return
+            }
+        case .videoFile(let url):
+            videoFileName = url.lastPathComponent
         }
         isBusy = true
         errorMessage = nil
@@ -920,13 +947,14 @@ final class GenerationRepository: ObservableObject {
         await cleanup?.value
         guard lifecycleID == operation else { return }
         beautyEnabled = UserDefaults.standard.object(forKey: "generation.beauty.enabled") as? Bool ?? false
-        virtualCameraFormat = Self.matchingVirtualCameraFormat(for: videoFormat)
         advanceStartup(
             to: .appSetup,
             operation: operation
         )
-        await refreshMicrophones()?.value
-        guard lifecycleID == operation else { return }
+        if case .camera = input {
+            await refreshMicrophones()?.value
+            guard lifecycleID == operation else { return }
+        }
         activeMode = initialReference.mode
         selectedReferenceID = nil
         launchTiming = RealtimeLaunchTiming()
@@ -934,23 +962,31 @@ final class GenerationRepository: ObservableObject {
         downlinkStatistics = nil
         networkQuality = nil
         let client = makeClient()
-        let echoProcessor = echoCancellation.processor
+        let microphoneProcessor: RealtimeMicrophoneAudioProcessor?
+        if case .camera = input {
+            let echoProcessor = echoCancellation.processor
+            microphoneProcessor = { frame in echoProcessor.process(frame) }
+        } else {
+            microphoneProcessor = nil
+        }
         let manager = makeManager(
             client,
             RealtimeConfiguration(
                 model: model,
                 isFrameInterpolationEnabled: interpolationEnabled
             ),
-            { frame in echoProcessor.process(frame) }
+            microphoneProcessor
         )
         self.client = client
         self.manager = manager
-        await manager.setMicrophoneLevelListener { [weak self] level in
-            guard let self, self.lifecycleID == operation, !self.isClosing else { return }
-            if level == nil, self.microphoneLevelSubject.value != nil, self.translationState == .listening {
-                self.handleTranslationEvent(.failed("The SDK microphone stopped delivering audio."))
+        if case .camera = input {
+            await manager.setMicrophoneLevelListener { [weak self] level in
+                guard let self, self.lifecycleID == operation, !self.isClosing else { return }
+                if level == nil, self.microphoneLevelSubject.value != nil, self.translationState == .listening {
+                    self.handleTranslationEvent(.failed("The SDK microphone stopped delivering audio."))
+                }
+                self.microphoneLevelSubject.send(level)
             }
-            self.microphoneLevelSubject.send(level)
         }
         await manager.setLaunchTimingListener { [weak self] timing in
             guard let self, self.lifecycleID == operation else { return }
@@ -1041,17 +1077,31 @@ final class GenerationRepository: ObservableObject {
                 to: .generation,
                 operation: operation
             )
-            let stream = try await manager.createLocalCameraStream(
-                videoFormat: videoFormat,
-                camera: .device(id: cameraID),
-                microphone: selectedMicrophone,
-                rotation: rotation,
-                mirror: false
-            )
+            let stream: RealtimeMediaStream
+            switch input {
+            case .camera(let videoFormat, let rotation):
+                stream = try await manager.createLocalCameraStream(
+                    videoFormat: videoFormat,
+                    camera: .device(id: cameraID),
+                    microphone: selectedMicrophone,
+                    rotation: rotation,
+                    mirror: false
+                )
+            case .videoFile(let url):
+                // The SDK owns scoped file access, looping playback and the optional file audio track.
+                stream = try await manager.createLocalVideoStream(fileURL: url)
+            }
             guard lifecycleID == operation else {
                 await manager.close()
                 return
             }
+            // Local stream creation resets SDK playback. Set the session default before subscription.
+            try await manager.setRemoteAudioVolume(input.initialMonitoringVolume)
+            guard lifecycleID == operation else { return }
+            remoteAudioVolume = input.initialMonitoringVolume
+            virtualCameraFormat = Self.matchingVirtualCameraFormat(
+                for: stream.videoTrack?.videoFormat ?? model.defaultCameraVideoFormat
+            )
             localStream = stream
             if initialReference.mode == .free {
                 // Seed the editor from the home selection before the workspace becomes visible.
@@ -1063,7 +1113,7 @@ final class GenerationRepository: ObservableObject {
             }
             selectedReferenceID = initialReference.id
             sessionActive = true
-            restoreTranslation(operation: operation)
+            if case .camera = input { restoreTranslation(operation: operation) }
             await manager.setRemoteVideoBeautyErrorListener { [weak self] error in
                 guard let self, self.lifecycleID == operation else { return }
                 self.disableBeautyAfterFailure(error)
@@ -1075,8 +1125,6 @@ final class GenerationRepository: ObservableObject {
             {
                 await applyPendingBeauty()
             }
-            guard lifecycleID == operation else { return }
-            try await manager.setRemoteAudioVolume(remoteAudioVolume)
             guard lifecycleID == operation else { return }
             pendingInitialReference = initialReference
             await startPendingGeneration(operation: operation)
@@ -1582,16 +1630,38 @@ final class GenerationRepository: ObservableObject {
         }
     }
 
-    /// Applies remote playback volume without letting a late operation overwrite a new session.
+    /// Applies only local monitoring, coalescing edits made while an SDK call is in flight.
     func setRemoteAudioVolume(
         _ volume: Float
-    ) async {
-        guard let manager else { return }
+    ) {
+        guard sessionActive, !isClosing, let manager, volume.isFinite else { return }
+        let target = min(1, max(0, volume))
+        let previous = remoteAudioVolume
+        guard target != previous else { return }
+        remoteAudioVolume = target
+        guard monitoringAdjustment == nil else { return }
+
         let operation = lifecycleID
-        do {
-            try await manager.setRemoteAudioVolume(volume)
-            if lifecycleID == operation { remoteAudioVolume = volume }
-        } catch { if lifecycleID == operation { handleGenerationFailure(error) } }
+        monitoringAdjustment = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.lifecycleID == operation { self.monitoringAdjustment = nil }
+            }
+            var applied = previous
+            while self.lifecycleID == operation, !Task.isCancelled, applied != self.remoteAudioVolume {
+                let requested = self.remoteAudioVolume
+                do {
+                    try await manager.setRemoteAudioVolume(requested)
+                    applied = requested
+                } catch {
+                    guard self.lifecycleID == operation, !Task.isCancelled else { return }
+                    if self.remoteAudioVolume != requested { continue }
+                    self.remoteAudioVolume = applied
+                    self.handleGenerationFailure(error)
+                    return
+                }
+            }
+        }
     }
 
     /// Returns terminal sessions to home while retaining their error through asynchronous cleanup.
@@ -1600,6 +1670,7 @@ final class GenerationRepository: ObservableObject {
         endsSession: Bool = false
     ) {
         let sdkError = error as? XmaxError
+        let failedToOpenVideo = usesVideoFile && localStream == nil && sdkError?.code == .mediaError
         let isPlatformFailure = sdkError?.code == .apiError || sdkError?.code == .sessionError
         let insufficientCredits =
             isPlatformFailure
@@ -1615,7 +1686,7 @@ final class GenerationRepository: ObservableObject {
             errorMessage = nil
             userRepo.requestRechargeNotice()
         } else {
-            errorMessage = error.localizedDescription
+            errorMessage = failedToOpenVideo ? GenerationStrings.errorOpenVideo : error.localizedDescription
         }
     }
 
@@ -1646,6 +1717,8 @@ final class GenerationRepository: ObservableObject {
         let closingClient = client
         let closingOutputStartup = outputStartup
         let closingBeautyApplication = beautyApplication
+        monitoringAdjustment?.cancel()
+        monitoringAdjustment = nil
         audioSyncAdjustment?.cancel()
         audioSyncAdjustment = nil
         beautyDebounce?.cancel()
@@ -1681,6 +1754,7 @@ final class GenerationRepository: ObservableObject {
         manager = nil
         client = nil
         sessionActive = false
+        remoteAudioVolume = 0
         isBusy = true
         isClosing = true
         interpolationSwitching = false
@@ -1709,6 +1783,7 @@ final class GenerationRepository: ObservableObject {
             withExtendedLifetime(closingClient) {}
             guard self.lifecycleID == operation else { return }
             self.localStream = nil
+            self.videoFileName = nil
             self.remoteStream = nil
             self.state = RealtimeState(connectionState: .idle)
             self.selectedReferenceID = nil

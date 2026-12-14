@@ -5,7 +5,6 @@
 
 import Factory
 import Foundation
-import XmaxSDK
 
 /// Derives home navigation and startup decisions from shared business repositories.
 @MainActor
@@ -34,22 +33,15 @@ final class HomeViewModel {
         virtualCameraRepo.startUnavailableMessage
     }
 
-    /// Opens local capture after validating permission; cloud generation validates its own credentials.
-    func startCamera(
-        videoFormat: RealtimeVideoFormat,
+    /// Opens the selected input. The repository validates camera availability and cloud credentials.
+    func startSession(
+        input: GenerationRepository.Input,
         reference: GenerationReference,
-        rotation: CameraRotation,
         requestedAt: UInt64
     ) async {
-        virtualCameraRepo.synchronizeReadiness()
-        guard canStart else {
-            generationRepo.showSetupError(startUnavailableMessage)
-            return
-        }
         await generationRepo.start(
-            videoFormat: videoFormat,
+            input: input,
             initialReference: reference,
-            rotation: rotation,
             requestedAt: requestedAt
         )
     }

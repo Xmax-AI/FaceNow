@@ -49,7 +49,7 @@ final class HomeViewController: NSViewController {
             && rechargeDialog == nil && referenceCatalog == nil && userRepo.rechargeNoticeID == nil
             && !virtualCameraRepo.isBusy && !virtualCameraRepo.hasPendingSystemRequest
             && !virtualCameraRepo.isRequestingCameraAccess
-            && virtualCameraRepo.operation == nil && cameraStartTask == nil && cameraNoticeTask == nil
+            && virtualCameraRepo.operation == nil && sessionStartTask == nil && cameraNoticeTask == nil
     }
 
     /// Lets application composition resume a requested update after committed state changes.
@@ -174,7 +174,7 @@ final class HomeViewController: NSViewController {
 
     /// Blocks model changes while capture starts, runs, or stops.
     private var canSelectModel: Bool {
-        !viewModel.needsLogin && !isShuttingDown && cameraStartTask == nil
+        !viewModel.needsLogin && !isShuttingDown && sessionStartTask == nil
             && !generationRepo.settingsLocked && !generationRepo.isClosing
     }
 
@@ -220,11 +220,10 @@ final class HomeViewController: NSViewController {
     /// The initial camera-start experience owned by FNOnboarding.
     private lazy var landing: OnboardingLandingView = {
         let view = OnboardingLandingView()
-        view.onStart = { [weak self] videoFormat, reference, rotation in
-            self?.startCamera(
-                videoFormat: videoFormat,
-                reference: reference,
-                rotation: rotation
+        view.onStart = { [weak self] input, reference in
+            self?.startSession(
+                input: input,
+                reference: reference
             )
         }
         view.onShowReferenceCatalog = { [weak self] in self?.showReferenceCatalog() }
@@ -311,8 +310,8 @@ final class HomeViewController: NSViewController {
         scroll.documentView = document
         [header, landing, workspace, footer].forEach(document.addSubview)
         [
-            logo, homeControls, toolbar.statisticsControl, toolbar.interpolationControl, toolbar.beautyControl,
-            toolbar.translationControl, toolbar, userView,
+            logo, homeControls, toolbar.monitoringControls, toolbar.interpolationControl,
+            toolbar.beautyControl, toolbar.translationControl, toolbar, userView,
         ].forEach(
             header.addSubview
         )
@@ -364,19 +363,19 @@ final class HomeViewController: NSViewController {
     }
 
     /// The pending explicit startup of generation capture.
-    private var cameraStartTask: Task<Void, Never>?
+    private var sessionStartTask: Task<Void, Never>?
 
     /// Stops view work before awaiting generation and virtual-output cleanup.
     func shutdown() async {
         isShuttingDown = true
         dismissTranslationDialog()
         dismissReferenceCatalog()
-        landing.resetReferenceSelection()
+        landing.resetMediaSelection()
         dismissRechargeDialog()
         cameraNoticeTask?.cancel()
         cameraNoticeTask = nil
         virtualCameraRepo.cancelPendingOperations()
-        cameraStartTask?.cancel()
+        sessionStartTask?.cancel()
         dismissOnboarding(animated: false)
         accountRestore?.cancel()
         accountRestore = nil
@@ -441,37 +440,39 @@ final class HomeViewController: NSViewController {
         render()
     }
 
-    /// Checks permission and the cached balance without requesting credits during camera startup.
-    private func startCamera(
-        videoFormat: RealtimeVideoFormat,
-        reference: GenerationReference,
-        rotation: CameraRotation
+    /// Uses cached credits for both inputs and checks device access only for camera capture.
+    private func startSession(
+        input: GenerationRepository.Input,
+        reference: GenerationReference
     ) {
-        guard loginPage == nil, cameraStartTask == nil, cameraNoticeTask == nil, !isShuttingDown
+        guard loginPage == nil, onboardingPage == nil, rechargeDialog == nil,
+            sessionStartTask == nil, cameraNoticeTask == nil, !isShuttingDown, !viewModel.needsLogin,
+            !generationRepo.settingsLocked
         else { return }
-        virtualCameraRepo.synchronizeReadiness()
-        guard viewModel.canStart else {
-            generationRepo.showSetupError(viewModel.startUnavailableMessage)
-            return
+        if case .camera = input {
+            virtualCameraRepo.synchronizeReadiness()
+            guard viewModel.canStart else {
+                generationRepo.showSetupError(viewModel.startUnavailableMessage)
+                return
+            }
         }
         guard !userRepo.hasInsufficientCredits else {
             userRepo.requestRechargeNotice()
             return
         }
         let requestedAt = DispatchTime.now().uptimeNanoseconds
-        cameraStartTask = Task { [weak self] in
+        sessionStartTask = Task { [weak self] in
             guard let self else { return }
             defer {
-                self.cameraStartTask = nil
+                self.sessionStartTask = nil
                 self.scheduleRender()
             }
             guard !Task.isCancelled, !self.isShuttingDown, !self.viewModel.needsLogin,
                 self.onboardingPage == nil
             else { return }
-            await self.viewModel.startCamera(
-                videoFormat: videoFormat,
+            await self.viewModel.startSession(
+                input: input,
                 reference: reference,
-                rotation: rotation,
                 requestedAt: requestedAt
             )
         }
@@ -511,7 +512,8 @@ final class HomeViewController: NSViewController {
         userView.update()
         toolbar.update()
         landing.update(
-            isStarting: viewModel.isStarting || cameraStartTask != nil,
+            isStarting: viewModel.isStarting || sessionStartTask != nil,
+            usesVideoFile: generationRepo.usesVideoFile,
             canStart: viewModel.canStart,
             unavailableMessage: viewModel.startUnavailableMessage
         )
@@ -525,7 +527,7 @@ final class HomeViewController: NSViewController {
             || displayedError != currentErrorMessage
 
         homeControls.isHidden = active
-        toolbar.statisticsControl.isHidden = !active
+        toolbar.monitoringControls.isHidden = !active
         toolbar.interpolationControl.isHidden = !active
         toolbar.beautyControl.isHidden = !active
         toolbar.translationControl.isHidden = !active
@@ -603,6 +605,7 @@ final class HomeViewController: NSViewController {
     /// Opens live translation configuration without starting or stopping capture.
     private func showTranslationDialog() {
         guard translationDialog == nil, generationRepo.sessionActive, !generationRepo.isClosing,
+            !generationRepo.usesVideoFile,
             !isShuttingDown, !viewModel.needsLogin, onboardingPage == nil, rechargeDialog == nil,
             let window = view.window, window.attachedSheet == nil
         else { return }
@@ -911,7 +914,7 @@ final class HomeViewController: NSViewController {
             dismissSignInToast()
             userView.closePopover()
             landing.closeCameraPicker()
-            landing.resetReferenceSelection()
+            landing.resetMediaSelection()
             cameraControls.closePopover()
             let form = UserLoginFormView()
             form.onRequestError = { [weak self] message in
@@ -956,7 +959,7 @@ final class HomeViewController: NSViewController {
     /// Stops billable generation and virtual output before invalidating account credentials.
     private func signOut() {
         dismissOnboarding()
-        cameraStartTask?.cancel()
+        sessionStartTask?.cancel()
         Task { [weak self] in
             guard let self else { return }
             await self.viewModel.signOut()
@@ -1081,7 +1084,7 @@ final class HomeViewController: NSViewController {
             make.trailing.top.bottom.equalToSuperview()
             make.width.equalTo(modelPicker.preferredWidth)
         }
-        toolbar.statisticsControl.snp.makeConstraints { make in
+        toolbar.monitoringControls.snp.makeConstraints { make in
             make.trailing.equalTo(toolbar.interpolationControl.snp.leading).offset(-ToolbarControlMetrics.spacing)
             make.centerY.equalTo(logo)
             make.height.equalTo(userView)

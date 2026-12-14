@@ -32,10 +32,13 @@ final class GenerationAudioControlsViewModel {
         generationRepo.microphoneLevels
     }
 
-    /// Hides the input indicator when physical microphone input is explicitly disabled or unresolved.
+    /// Identifies the file supplying the video and any associated audio.
+    var videoFileName: String? { generationRepo.videoFileName }
+
+    /// Hides the meter when the session has no physical audio input.
     var showsInputLevel: Bool {
         let id = generationRepo.microphoneID
-        return !id.isEmpty && id != GenerationRepository.disabledMicrophoneID
+        return !generationRepo.usesVideoFile && !id.isEmpty && id != GenerationRepository.disabledMicrophoneID
     }
 
     /// Keeps adjustments available during generation while rejecting teardown.

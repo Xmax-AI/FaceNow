@@ -847,6 +847,24 @@
         }
       }
     },
+    "error.open_video": {
+      "comment": "Shown when the SDK cannot open a selected local video.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open this video. Choose a readable video in a supported format."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法打开此视频，请选择可读取且格式受支持的视频。"
+          }
+        }
+      }
+    },
     "error.unable_to_decode_reference_image_please_choose_a_supported": {
       "comment": "Displayed text in Modules/FNGeneration/GenerationRepository.swift.",
       "extractionState": "manual",
@@ -3039,6 +3057,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "关闭同声传译设置"
+          }
+        }
+      }
+    },
+    "translation.unavailable_for_video": {
+      "comment": "Tooltip for live translation when a video file supplies the audio.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live translation requires microphone input."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时翻译仅支持麦克风输入。"
           }
         }
       }
