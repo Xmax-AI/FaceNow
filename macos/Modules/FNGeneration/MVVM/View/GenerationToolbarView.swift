@@ -56,7 +56,10 @@ final class GenerationToolbarView: Canvas {
     /// Opens the local playback slider independently of the meeting output controls.
     private lazy var volumeButton: ToolbarButton = {
         let view = ToolbarButton(
-            content: .icon(.vector(.muted), accessibilityLabel: GenerationStrings.monitoringVolume),
+            content: .icon(
+                .vector(.muted),
+                accessibilityLabel: GenerationStrings.monitoringVolume
+            ),
             role: .menu,
             tone: .accent
         )
@@ -68,7 +71,7 @@ final class GenerationToolbarView: Canvas {
     /// Holds the transient slider while the generation toolbar is visible.
     private var volumePopover: NSPopover?
 
-    /// The SDK uses whole percentage points for remote audio playback.
+    /// The local monitoring level rounded to whole percentage points.
     private var monitoringPercent: Int {
         Int((generationRepo.remoteAudioVolume * 100).rounded())
     }
@@ -213,7 +216,10 @@ final class GenerationToolbarView: Canvas {
         }
         let percent = monitoringPercent
         let icon: Icon.Kind = percent == 0 ? .muted : percent <= 50 ? .volumeLow : .volume
-        volumeButton.content = .icon(.vector(icon), accessibilityLabel: GenerationStrings.monitoringVolume)
+        volumeButton.content = .icon(
+            .vector(icon),
+            accessibilityLabel: GenerationStrings.monitoringVolume
+        )
         volumeButton.isSelected = percent > 0
         volumeButton.setAccessibilityValue(GenerationStrings.volumePercentage(value: percent))
         if let content = volumePopover?.contentViewController?.view as? GenerationMonitoringVolumeView {
@@ -269,16 +275,21 @@ final class GenerationToolbarView: Canvas {
     /// Shows setup progress while keeping the configuration entry available.
     private func updateTranslation() {
         let state = generationRepo.translationState
-        translationButton.isEnabled = generationRepo.sessionActive && !generationRepo.isClosing && !generationRepo.usesVideoFile
+        translationButton.isEnabled =
+            generationRepo.sessionActive && !generationRepo.isClosing && !generationRepo.usesVideoFile
         translationButton.isSelected = state != .off
         translationButton.content = .labeled(
-            state == .downloadingLanguages ? GenerationStrings.translationDownloadingLanguages : GenerationStrings.translation,
+            state == .downloadingLanguages
+                ? GenerationStrings.translationDownloadingLanguages
+                : GenerationStrings.translation,
             icon: .system("captions.bubble")
         )
-        let status = generationRepo.usesVideoFile
+        let status =
+            generationRepo.usesVideoFile
             ? GenerationStrings.translationUnavailableForVideo
             : GenerationTranslationViewModel.status(for: generationRepo).detail
-        translationButton.isLoading = state == .preparing || state == .waitingForMicrophone || state == .downloadingLanguages
+        translationButton.isLoading =
+            state == .preparing || state == .waitingForMicrophone || state == .downloadingLanguages
         translationButton.toolTip = status
         translationButton.setAccessibilityValue(status)
     }

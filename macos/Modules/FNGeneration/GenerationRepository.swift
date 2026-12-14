@@ -19,7 +19,14 @@ final class GenerationRepository: ObservableObject {
 
     /// The camera controls apply only to physical capture. File geometry comes from the SDK.
     enum Input {
-        case camera(videoFormat: RealtimeVideoFormat, rotation: RealtimeCameraRotation)
+
+        /// Captures a physical camera at the selected dimensions and orientation.
+        case camera(
+            videoFormat: RealtimeVideoFormat,
+            rotation: RealtimeCameraRotation
+        )
+
+        /// Plays a local video with its own dimensions and audio track.
         case videoFile(URL)
 
         /// Keep live capture quiet to prevent feedback and play file results by default.

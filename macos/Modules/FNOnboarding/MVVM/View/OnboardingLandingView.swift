@@ -131,7 +131,10 @@ final class OnboardingLandingView: Canvas {
                 let index = self.resolutionPicker.selectedIndex, let format = self.cameraFormats[index]
             else { return }
             self.onStart?(
-                .camera(videoFormat: format, rotation: self.rotationPicker.rotation),
+                .camera(
+                    videoFormat: format,
+                    rotation: self.rotationPicker.rotation
+                ),
                 self.referenceModel.selected
             )
         }

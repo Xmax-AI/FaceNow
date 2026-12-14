@@ -34,11 +34,17 @@ final class GenerationAudioControlsView: Canvas {
     /// Shows the source filename in place of microphone controls during file playback.
     private lazy var videoFileLabel: NSTextField = {
         let view = NSTextField(labelWithString: "")
-        view.font = .systemFont(ofSize: 13, weight: .medium)
+        view.font = .systemFont(
+            ofSize: 13,
+            weight: .medium
+        )
         view.textColor = Palette.secondary
         view.lineBreakMode = .byTruncatingMiddle
         view.maximumNumberOfLines = 1
-        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(
+            .defaultLow,
+            for: .horizontal
+        )
         return view
     }()
 

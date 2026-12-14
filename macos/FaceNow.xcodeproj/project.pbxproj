@@ -344,6 +344,10 @@
 		BAAFD7B78C1340FEB4E67ED4 /* HomeCameraRotationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED4ADD4FB3DC41CD8745A9D8 /* HomeCameraRotationView.swift */; };
 		1C8A7E27167741D9800D57EC /* HomeReferenceMoreButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 314561D5BC4D4089B5C9E745 /* HomeReferenceMoreButton.swift */; };
 		867E6C157930488A8660528D /* HomeReferenceMoreButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 314561D5BC4D4089B5C9E745 /* HomeReferenceMoreButton.swift */; };
+		44D0AEB973C740DB75A0CFDA /* GenerationMonitoringVolumeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ABBE91C37D9484C7FD4FE3B /* GenerationMonitoringVolumeView.swift */; };
+		184789F49BFD72590B2F2506 /* GenerationMonitoringVolumeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ABBE91C37D9484C7FD4FE3B /* GenerationMonitoringVolumeView.swift */; };
+		12399B9481E6FFA4D7BF5919 /* GenerationAdjustmentSliderCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 945C7ED855666222093DA98C /* GenerationAdjustmentSliderCell.swift */; };
+		7306ED682BF9EBE36A4B5E19 /* GenerationAdjustmentSliderCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 945C7ED855666222093DA98C /* GenerationAdjustmentSliderCell.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -607,6 +611,8 @@
 		8D9CDE856E11434B92605399 /* HomeReferenceCatalogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeReferenceCatalogView.swift; sourceTree = "<group>"; };
 		ED4ADD4FB3DC41CD8745A9D8 /* HomeCameraRotationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeCameraRotationView.swift; sourceTree = "<group>"; };
 		314561D5BC4D4089B5C9E745 /* HomeReferenceMoreButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeReferenceMoreButton.swift; sourceTree = "<group>"; };
+		2ABBE91C37D9484C7FD4FE3B /* GenerationMonitoringVolumeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenerationMonitoringVolumeView.swift; sourceTree = "<group>"; };
+		945C7ED855666222093DA98C /* GenerationAdjustmentSliderCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenerationAdjustmentSliderCell.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1100,6 +1106,8 @@
 				FD6255C8E5D4462EC1B5B53F /* GenerationVideoPanel.swift */,
 				60820B414B4543FDA33F45FA /* GenerationAudioControlsView.swift */,
 				3F70CD91A19C489EBC51E81A /* GenerationAdjustmentPopoverView.swift */,
+				945C7ED855666222093DA98C /* GenerationAdjustmentSliderCell.swift */,
+				2ABBE91C37D9484C7FD4FE3B /* GenerationMonitoringVolumeView.swift */,
 				F66AA695D8E44066BD09CB10 /* GenerationTranslationDialogView.swift */,
 				A4C174A9084F61A056530525 /* GenerationWorkspaceView.swift */,
 			);
@@ -1756,6 +1764,8 @@
 				83A4BA4A7D937E4BAB76EB39 /* GenerationVideoPanel.swift in Sources */,
 				7443AD1B70A442DFB68B96B4 /* GenerationAudioControlsView.swift in Sources */,
 				4FB733F718EC446EAAE1B0A1 /* GenerationAdjustmentPopoverView.swift in Sources */,
+				12399B9481E6FFA4D7BF5919 /* GenerationAdjustmentSliderCell.swift in Sources */,
+				44D0AEB973C740DB75A0CFDA /* GenerationMonitoringVolumeView.swift in Sources */,
 				F66AA695D8E44066BD09CB11 /* GenerationTranslationDialogView.swift in Sources */,
 				D75624EA5B734BCC86AF540A /* GenerationAudioControlsViewModel.swift in Sources */,
 				22221881296C7A34A0BAE2C3 /* GenerationWorkspaceView.swift in Sources */,
@@ -1910,6 +1920,8 @@
 				B6CEC4DBFDCB5ABD5C478BE8 /* GenerationVideoPanel.swift in Sources */,
 				AA0C5D199BE2406BAF680E40 /* GenerationAudioControlsView.swift in Sources */,
 				09AEF5760A6145E3921A7709 /* GenerationAdjustmentPopoverView.swift in Sources */,
+				7306ED682BF9EBE36A4B5E19 /* GenerationAdjustmentSliderCell.swift in Sources */,
+				184789F49BFD72590B2F2506 /* GenerationMonitoringVolumeView.swift in Sources */,
 				F66AA695D8E44066BD09CB12 /* GenerationTranslationDialogView.swift in Sources */,
 				7F108C87185243D0B2E92BAD /* GenerationAudioControlsViewModel.swift in Sources */,
 				8AE2364A8A6CBAFE13319C39 /* GenerationWorkspaceView.swift in Sources */,
