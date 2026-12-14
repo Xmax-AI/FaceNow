@@ -111,7 +111,8 @@ public sealed partial class MainWindow
             ToolTipService.SetToolTip(button, button.Text);
         }
         sessionMicrophone.Glyph = selection.IsEnabled ? "microphone" : "microphoneOff";
-        sessionInputLevel.SetPresented(Model.Active && selection.IsEnabled, animateHide: Model.Active);
+        sessionMicrophone.Visibility = Model.UsesVideoFile ? Visibility.Collapsed : Visibility.Visible;
+        sessionInputLevel.SetPresented(Model.Active && !Model.UsesVideoFile && selection.IsEnabled, animateHide: Model.Active);
         sessionAudioAdjustments.IsEnabled = Model.Active && !Model.IsClosing;
     }
 

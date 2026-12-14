@@ -84,21 +84,20 @@ $dotnetNotices = Join-Path $publish 'licenses/dotnet'
 New-Item -ItemType Directory -Force $dotnetNotices | Out-Null
 Get-ChildItem $env:DOTNET_ROOT -File | Where-Object { $_.Name -match '^(LICENSE|ThirdPartyNotices)\.' } | Copy-Item -Destination $dotnetNotices
 @'
-FaceNow for Windows — portable build
+FaceNow for Windows
 
-1. Extract the entire ZIP to a local folder on Windows 11.
-2. Double-click FaceNow.exe. Keep all DLLs, Assets and Camera folders beside it.
-   The .NET, Windows App SDK and Visual C++ app runtimes are included.
-3. Sign in with a phone/email verification code or an active Xmax API key.
-   Choose your generation key in the account menu, then select your physical camera.
-   Security verification uses Microsoft Edge WebView2 Runtime.
-4. Start Camera stays on the loading page until RTC connects.
-5. To use AI video in another app, open Virtual Camera > Set up camera.
-   Windows requests administrator permission for the one-time camera setup.
-   Then select the FaceNow virtual camera in the other app. Windows adds a localized camera suffix.
+1. If you downloaded the portable ZIP, extract the entire archive before opening FaceNow.exe.
+   Keep all DLLs and the Assets and Camera folders beside the app.
+2. Sign in using a verification code or an active Xmax API key.
+   Choose your generation key in the account menu.
+3. Choose a reference, then start the camera or use the upload button to select a local video.
+   For video files, use the volume button to adjust local playback.
+4. To send video to a meeting app, open Virtual Camera and complete camera setup.
+   Select the FaceNow virtual camera in the meeting app.
 
-Architecture: x64 application; includes native x64 and ARM64 camera components.
-No API Key or user settings are bundled. This is a development preview build.
+The x64 app includes the .NET, Windows App SDK and Visual C++ runtimes.
+Security verification uses Microsoft Edge WebView2 Runtime.
+No API keys or user settings are bundled.
 '@ | Set-Content "$publish/README.txt" -Encoding UTF8
 Write-Output "FaceNow executable: $publish/FaceNow.exe"
 if ($SkipArchive) { return }

@@ -216,7 +216,7 @@ internal sealed partial class MainViewModel
     {
         bool changed = selection != Microphone;
         int currentRevision = revision;
-        if (changed && !IsPreview && session is { } current)
+        if (changed && !IsPreview && !UsesVideoFile && session is { } current)
         {
             if (selection.IsEnabled && (!Microphone.IsEnabled || Microphone.DeviceId != selection.DeviceId))
                 await current.SwitchMicrophoneAsync(selection.DeviceId);

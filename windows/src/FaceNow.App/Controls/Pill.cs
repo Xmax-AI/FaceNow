@@ -107,7 +107,9 @@ internal class Pill : Button
 
     internal double LabelMaxWidth { get; set; } = 150;
 
-    protected virtual double IconSize => Primary ? 20 : 16;
+    internal double? GlyphSize { get; init; }
+
+    protected virtual double IconSize => GlyphSize ?? (Primary ? 20 : 16);
 
     public Pill()
     {

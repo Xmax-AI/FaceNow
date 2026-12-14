@@ -13,8 +13,8 @@
     <FaceNowBuildRoot Condition="'$(FaceNowBuildRoot)' == ''">$(MSBuildThisFileDirectory).build/dotnet/</FaceNowBuildRoot>
     <BaseOutputPath>$(FaceNowBuildRoot)bin/$(MSBuildProjectName)/</BaseOutputPath>
     <BaseIntermediateOutputPath>$(FaceNowBuildRoot)obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
-    <XmaxSdkVersion>1.1.8</XmaxSdkVersion>
-    <XmaxSdkPackageSHA256>09d07f98681e8cce5260df7b993ea9f1abf5632132ef498a510bd7b13b79b100</XmaxSdkPackageSHA256>
-    <XmaxSdkWinUIPackageSHA256>c7d7ef00be2c13e87f263e6533c6f8a1c6fb3f3bb2abca96406db7a331472218</XmaxSdkWinUIPackageSHA256>
+    <XmaxSdkVersion>2.2.1</XmaxSdkVersion>
+    <XmaxSdkPackageSHA256>0d29fda6f2eb1612a7f33006ace9d96b33e804e16c6027cd460b8a71fdf8772e</XmaxSdkPackageSHA256>
+    <XmaxSdkWinUIPackageSHA256>ac3996c50b2f03b53965589b59a6f60ad6a12b6c952c03b0194ba28712abf6a2</XmaxSdkWinUIPackageSHA256>
   </PropertyGroup>
 </Project>

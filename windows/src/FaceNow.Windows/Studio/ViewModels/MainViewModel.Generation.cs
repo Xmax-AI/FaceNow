@@ -10,7 +10,9 @@ namespace FaceNow.Windows.Studio.ViewModels;
 
 internal sealed partial class MainViewModel
 {
-    public async Task GenerateAsync()
+    public async Task GenerateAsync(
+        string? videoFile = null
+    )
     {
         if (IsClosing)
             return;
@@ -22,7 +24,7 @@ internal sealed partial class MainViewModel
         if (string.IsNullOrWhiteSpace(Prompt))
             throw new InvalidOperationException("请输入生成提示词。");
         var selectedReference = AllReferences.FirstOrDefault(item => item.IsSelected);
-        await EnsureSessionAsync();
+        await EnsureSessionAsync(videoFile);
         var currentSession = session ?? throw new OperationCanceledException();
         int current = revision;
         if (selectedReference is not null)

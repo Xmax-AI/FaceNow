@@ -26,7 +26,7 @@ Run the remaining commands from the `windows` directory.
 .\scripts\restore-sdk.ps1
 ```
 
-This downloads the published Xmax SDK **1.1.8** packages and verifies their SHA-256 checksums against [Directory.Build.props](Directory.Build.props). The app build restores the remaining NuGet packages using [NuGet.Config](NuGet.Config).
+This downloads the published Xmax SDK **2.2.1** packages and verifies their SHA-256 checksums against [Directory.Build.props](Directory.Build.props). The app build restores the remaining NuGet packages using [NuGet.Config](NuGet.Config).
 
 <br>
 
@@ -57,6 +57,8 @@ Use the same compositor for both editions and a separate build directory for eac
 ```
 
 Each command builds a Release x64 app and prints the path to `FaceNow.exe`. The virtual camera helpers are built separately. See the [native camera guide](native/README.md).
+
+In FaceNow, choose a reference and start your camera, or use the video upload button beside **Start Camera** to select a local video. Video input uses the file's dimensions and audio track. The monitoring volume control adjusts local playback without changing virtual microphone output.
 
 <br>
 

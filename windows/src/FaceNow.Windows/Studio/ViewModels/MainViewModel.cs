@@ -22,12 +22,20 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
     private readonly IThumbnailLoader thumbnails;
     private IXmaxRealtimeManaging? session;
     private RealtimeMediaStream? localStream;
+    private string? sessionVideoFile;
+
     private readonly IVirtualCameraOutput? cameraOutput;
     private readonly IGenerationAccess? generationAccess;
     private RemoteCameraPump? cameraPump;
     private Task? outputStartup;
 
     internal IXmaxRealtimeManaging? Session => session;
+
+    internal bool UsesVideoFile => sessionVideoFile is not null;
+
+    internal RemotePlaybackVolume? PlaybackVolume { get; private set; }
+
+    internal RemotePlaybackVolume? AdjustableVolume => Active && UsesVideoFile ? PlaybackVolume : null;
 
     private CancellationTokenSource? operationCancellation;
     private int revision;
@@ -56,7 +64,7 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
         ("4:3", new(1024, 768)),
     ];
 
-    private RealtimeModel model = RealtimeModel.X2_1;
+    private RealtimeModel model = CaptureDeviceSelectionStore.DefaultModel;
     private RealtimeVideoFormat format = CameraPresets[0].Format;
     private CameraRotation rotation;
     private string sessionKey = "", sessionCamera = "";
@@ -107,7 +115,7 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
     internal RealtimeModel SelectedModel => model;
 
     internal IReadOnlyList<(string Ratio, RealtimeVideoFormat Format)> ModelCameraPresets =>
-        model == RealtimeModel.X2_1Flash ? FlashCameraPresets : CameraPresets;
+        model.Id.EndsWith("-flash", StringComparison.Ordinal) ? FlashCameraPresets : CameraPresets;
 
     internal void SelectModel(
         RealtimeModel value,
@@ -245,8 +253,8 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
         effects.Changed += EffectsChanged;
         elapsedTimer = dispatcher.CreateTimer(TimeSpan.FromSeconds(1));
         RefreshCommand = new(() => GuardAsync(RefreshCamerasAsync), () => !Busy);
-        PreviewCommand = new(() => GuardAsync(PreviewAsync), () => !Busy && Cameras.Count > 0);
-        GenerateCommand = new(() => GuardAsync(GenerateAsync), () => !Busy && Cameras.Count > 0);
+        PreviewCommand = new(() => GuardAsync(() => PreviewAsync()), () => !Busy && Cameras.Count > 0);
+        GenerateCommand = new(() => GuardAsync(() => GenerateAsync()), () => !Busy && Cameras.Count > 0);
         StopCommand = new(() => GuardAsync(StopAsync), () => session is not null && !IsClosing);
         InitializePresentation();
     }
@@ -309,35 +317,40 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
             CaptureDeviceSelectionStore.SaveCamera(device.Id);
     }
 
-    public async Task PreviewAsync()
+    public async Task PreviewAsync(
+        string? videoFile = null
+    )
     {
-        await EnsureSessionAsync();
+        await EnsureSessionAsync(videoFile);
         Active = true;
     }
 
-    private async Task EnsureSessionAsync()
+    private async Task EnsureSessionAsync(
+        string? videoFile
+    )
     {
         if (IsClosing)
             throw new OperationCanceledException("Session cleanup is in progress.");
         if (generationAccess is not null)
             ApiKey = generationAccess.GetVerifiedGenerationKey();
-        if (SelectedCamera is null)
+        bool useCamera = videoFile is null;
+        var requestedCamera = useCamera ? SelectedCamera : null;
+        if (useCamera && requestedCamera is null)
         {
             RequireCamera();
             throw new InvalidOperationException("Select a camera before starting. Choose your physical camera for live video.");
         }
-        var requestedFormat = SelectedFormat;
+        var requestedFormat = useCamera ? SelectedFormat : default;
         var requestedModel = SelectedModel;
-        var requestedCamera = SelectedCamera;
-        var requestedMicrophone = Microphone;
-        var requestedRotation = SelectedRotation;
+        string requestedCameraId = requestedCamera?.Id ?? "";
+        var requestedMicrophone = useCamera ? Microphone : RealtimeMicrophone.Disabled;
+        var requestedRotation = useCamera ? SelectedRotation : CameraRotation.None;
         if (session is not null && localStream is not null && sessionKey == ApiKey &&
-            sessionCamera == requestedCamera.Id && sessionFormat == requestedFormat &&
+            sessionCamera == requestedCameraId && sessionVideoFile == videoFile && sessionFormat == requestedFormat &&
             sessionRotation == requestedRotation && sessionModel == requestedModel)
             return;
         await StopAsync();
         int current = ++revision;
-        var receiveMicrophoneLevel = CreateMicrophoneLevelHandler();
         using var client = new XmaxClient(new()
         {
             ApiKey = ApiKey,
@@ -345,12 +358,12 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
         });
         var next = client.CreateRealtimeManager(new()
         {
-            Model = requestedModel,
-            AdaptiveQualityEnabled = true
+            Model = requestedModel
         });
         session = next;
         sessionKey = ApiKey;
-        sessionCamera = requestedCamera.Id;
+        sessionCamera = requestedCameraId;
+        sessionVideoFile = videoFile;
         sessionFormat = requestedFormat;
         sessionRotation = requestedRotation;
         sessionModel = requestedModel;
@@ -362,16 +375,32 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
         await next.SetDownlinkVideoStatisticsListenerAsync(stats => { if (current == revision) ReceiveDownlinkStatistics(stats); });
         await next.SetLaunchTimingListenerAsync(timing => { if (current == revision) ReceiveLaunchTiming(timing); });
         await next.SetNetworkQualityListenerAsync(quality => { if (current == revision) ReceiveNetworkQuality(quality); });
-        await next.SetMicrophoneLevelListenerAsync(receiveMicrophoneLevel);
+        if (useCamera)
+            await next.SetMicrophoneLevelListenerAsync(CreateMicrophoneLevelHandler());
         RefreshCommands();
-        Status = "正在准备摄像头…";
+        Status = PreparingInputStatus;
         var preparation = new CancellationTokenSource();
         operationCancellation = preparation;
         var preparationToken = preparation.Token;
         try
         {
             effects.BeginSession();
-            double requestedRatio = (double)requestedFormat.Width / requestedFormat.Height;
+            RealtimeMediaStream? fileStream = null;
+            var inputFormat = requestedFormat;
+            if (videoFile is not null)
+            {
+                fileStream = await next.CreateLocalVideoStreamAsync(
+                    videoFile,
+                    loop: true,
+                    includeAudio: true
+                );
+                if (current != revision)
+                    throw new OperationCanceledException(preparationToken);
+                if (fileStream.VideoTrack.VideoFormat is not { Width: > 0, Height: > 0 } fileFormat)
+                    throw new InvalidOperationException("Unable to determine the video file dimensions.");
+                inputFormat = fileFormat;
+            }
+            double requestedRatio = (double)inputFormat.Width / inputFormat.Height;
             var outputFormat = CameraPresets.MinBy(preset =>
                 Math.Abs(requestedRatio / ((double)preset.Format.Width / preset.Format.Height) - 1)).Format;
             var pipeline = await RemoteCameraPump.StartAsync(next, cameraOutput, outputFormat,
@@ -390,22 +419,23 @@ internal sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDisp
             cameraPump = pipeline;
             pipeline.SetAudioSyncOffset(AudioSyncOffsetMilliseconds);
             preparationToken.ThrowIfCancellationRequested();
-            var cameraStream = await next.CreateLocalCameraStreamAsync(
+            var inputStream = fileStream ?? await next.CreateLocalCameraStreamAsync(
                 videoFormat: requestedFormat,
-                camera: RealtimeCamera.Device(requestedCamera.Id),
+                camera: RealtimeCamera.Device(requestedCameraId),
                 microphone: requestedMicrophone,
                 mirror: false,
                 rotation: requestedRotation
             );
             if (current != revision)
                 throw new OperationCanceledException(preparationToken);
-            localStream = cameraStream;
-            LocalVideo = cameraStream.VideoTrack;
+            localStream = inputStream;
+            PlaybackVolume = new(next.GetRemoteVolumeAsync, next.SetRemoteVolumeAsync);
+            LocalVideo = inputStream.VideoTrack;
         }
         catch (Exception failure) when (current != revision)
         {
             throw new OperationCanceledException(
-                "Camera preparation was stopped.",
+                "Local input preparation was stopped.",
                 failure,
                 preparationToken
             );

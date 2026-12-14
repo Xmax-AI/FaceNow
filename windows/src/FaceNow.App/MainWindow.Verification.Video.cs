@@ -8,8 +8,10 @@
 //  Copyright (c) 2026 XMAX.AI PTE. LTD.
 //
 
+using FaceNow.Windows.Studio.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Storage.Streams;
 using Xmax.SDK;
@@ -36,6 +38,66 @@ public sealed partial class MainWindow
         Check(Math.Abs(audio.X - local.X) < 1 && Math.Abs(sessionAudioControls.ActualWidth - videoRow.ActualWidth) < 1 &&
             Math.Abs(audio.Y - videoRow.ActualHeight - 12) < 1,
             "The audio bar must span the two canvases and sit 12 pixels below them.");
+    }
+
+    private async Task VerifyLocalVideoFileAsync()
+    {
+        string? file = Environment.GetEnvironmentVariable("FACENOW_SMOKE_VIDEO_FILE");
+        Check(File.Exists(file), "Set FACENOW_SMOKE_VIDEO_FILE to a readable video fixture.");
+        Check(VideoFileExtensions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase),
+            "The video picker must allow the local video fixture.");
+        Model.SelectedRotation = CameraRotation.Clockwise90;
+        await Model.PreviewAsync(file);
+        await UntilAsync(() => Model.State == RealtimeConnectionState.Ready && localVideoView.PresentedFrameCount > 0);
+        Check(Model.Active && Model.UsesVideoFile && Model.LocalVideo is { Device: null } &&
+            localVideoView.VideoWidth > 0 && localVideoView.VideoHeight > 0 &&
+            !localVideoView.IsMirrored && sessionMicrophone.Visibility == Visibility.Collapsed,
+            "Local file preview must display decoded frames without a physical camera or selected microphone.");
+        Check(volumeButton.Visibility == Visibility.Visible && volumeButton.IsEnabled,
+            "Local video input must offer playback volume.");
+        Check(Model.ApiKey.Length == 0 && Model.RemoteVideo is null, "Local preview must not start a cloud generation session.");
+        var session = Model.Session;
+        var track = Model.LocalVideo!;
+        var contentMode = localVideoView.ContentMode;
+        Model.SelectedFormat = MainViewModel.CameraPresets[1].Format;
+        Model.SelectedRotation = CameraRotation.None;
+        await Model.PreviewAsync(file);
+        Check(ReferenceEquals(Model.Session, session) && ReferenceEquals(Model.LocalVideo, track) &&
+            localVideoView.ContentMode == contentMode && resultVideoView.ContentMode == contentMode,
+            "Changing the camera aspect or rotation must not change the local video file session or layout.");
+        await SaveScreenshotAsync("local-file-preview", localVideoPanel);
+        await VerifyMonitoringVolumeAsync();
+        await Model.StopAsync();
+        Check(!Model.Active && !Model.UsesVideoFile && Model.LocalVideo is null && Model.Session is null,
+            "Stopping local preview must release the file stream.");
+        Check(volumeButton.Visibility == Visibility.Collapsed, "Stopping video input must hide playback volume.");
+    }
+
+    private async Task VerifyMonitoringVolumeAsync()
+    {
+        var session = Model.Session!;
+        float initial = await session.GetRemoteVolumeAsync();
+        await OpenVolumeAsync();
+        Check(volumePopup?.IsOpen == true, "Monitoring volume did not open.");
+        var card = (FrameworkElement)volumePopup!.Child;
+        await UntilAsync(() => card.ActualWidth > 0);
+        var slider = CameraUsageDescendants(card).OfType<Slider>().Single();
+        Check(AutomationProperties.GetName(slider) == AppText.Get(MonitoringVolume) &&
+            CameraUsageDescendants(card).OfType<TextBlock>().Any(text => text.Text == AppText.Get(MonitoringHint)) &&
+            Math.Abs(slider.ActualWidth - 260) < 1 && await session.GetRemoteVolumeAsync() == initial,
+            "The monitoring card must show its scope and leave the playback level unchanged when opened.");
+        foreach (var (percent, glyph) in new[] { (100, "volume"), (0, "muted"), (42, "volumeLow") })
+        {
+            slider.Value = percent;
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while (await session.GetRemoteVolumeAsync() != percent / 100f && DateTime.UtcNow < deadline)
+                await Task.Delay(20);
+            Check(await session.GetRemoteVolumeAsync() == percent / 100f && volumeButton.Glyph == glyph &&
+                AutomationProperties.GetItemStatus(volumeButton) == $"{percent}%",
+                "Monitoring slider, toolbar and SDK playback volume do not agree.");
+        }
+        await SaveScreenshotAsync("monitoring-volume", card, 2);
+        ClosePopups();
     }
 
     private async Task VerifyFramesAsync()

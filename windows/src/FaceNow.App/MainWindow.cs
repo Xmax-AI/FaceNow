@@ -128,6 +128,14 @@ public sealed partial class MainWindow : Window
         IsHitTestVisible = false
     };
     internal readonly CameraStartButton StartButton = new();
+    private readonly Pill videoFileButton = new()
+    {
+        GlyphSize = 20,
+        Glyph = "upload",
+        Translucent = true,
+        Padding = new(0),
+        UseSystemFocusVisuals = true
+    };
     private readonly LandingInputButton cameraButton = new("Select Camera");
     private readonly CameraAspectPicker cameraAspect = new(MainViewModel.CameraPresets);
     private readonly Pill cameraRotation = new()
@@ -369,6 +377,7 @@ public sealed partial class MainWindow : Window
             if (Model.Active)
                 DisposeModal();
             previousActive = Model.Active;
+            RefreshPlaybackVolume();
             ClosePopups();
             scroller.ChangeView(null, 0, null, true);
             if (root.IsLoaded)
@@ -394,6 +403,7 @@ public sealed partial class MainWindow : Window
         modelButton.Text = ModelName(Model.SelectedModel);
         AutomationProperties.SetItemStatus(modelButton, modelButton.Text);
         StartButton.IsEnabled = Model.CanChooseHomeReference && !cameraSetupPreview;
+        videoFileButton.IsEnabled = StartButton.IsEnabled && !videoFilePickerOpen && !Model.IsPreview;
         StartButton.Text = Model.StartLabel;
         StartButton.SetLoading(Model.Busy && !Model.IsClosing && !Model.Active);
         cameraAspect.Update(Model.ModelCameraPresets, Model.SelectedFormat, Model.CanEdit);
@@ -476,6 +486,11 @@ public sealed partial class MainWindow : Window
         terms.Width = Math.Max(0, landingStage.Width - 40);
         terms.FontSize = Math.Clamp(width * .0028 + 9.5, 12, 15);
         StartButton.SetViewportWidth(width);
+        if (videoFileButton.Height != StartButton.Height)
+        {
+            videoFileButton.Width = videoFileButton.Height = StartButton.Height;
+            videoFileButton.Refresh();
+        }
         videoRow.Height = Math.Max(0, (workspace.Width - VideoPanelSpacing) / 2) * 9 / 16;
         freePromptBox.Width = Math.Min(880, workspace.Width);
         const double homeTop = 16, landingGap = 30, footerBottom = 72;

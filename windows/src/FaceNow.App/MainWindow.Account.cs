@@ -165,6 +165,7 @@ public sealed partial class MainWindow
             !accountRepository.IsBusy && !accountStopping
         );
         StartButton.IsEnabled = Model.CanChooseHomeReference && accountRepository.HasVerifiedSession && studioInitialized && !accountStopping;
+        videoFileButton.IsEnabled = StartButton.IsEnabled && !videoFilePickerOpen && !Model.IsPreview;
         if (home && !accountRepository.HasVerifiedSession)
             StartButton.Text = AppText.Get("Verifying account…");
         homeCredits.IsEnabled = sessionCredits.IsEnabled = accountRepository.HasVerifiedSession;

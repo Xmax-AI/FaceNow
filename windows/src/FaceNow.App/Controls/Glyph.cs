@@ -54,6 +54,7 @@ internal sealed class Glyph : Grid
     private static readonly Dictionary<string, string> Paths = new()
     {
         ["camera"] = "M5,6 L13,6 Q16,6 16,9 L16,15 Q16,18 13,18 L5,18 Q2,18 2,15 L2,9 Q2,6 5,6 M16,10 L22,6.5 L22,17.5 L16,14",
+        ["upload"] = "M12,20 L12,4 M5,11 L12,4 L19,11",
         ["display"] = "M4,3 L20,3 Q22,3 22,5 L22,15 Q22,17 20,17 L4,17 Q2,17 2,15 L2,5 Q2,3 4,3 Z M12,17 L12,21 M8,21 L16,21",
         ["microphone"] = MicrophonePath,
         ["microphoneOff"] = MicrophonePath + " M3,3 L21,21",
@@ -61,6 +62,7 @@ internal sealed class Glyph : Grid
         ["chevron"] = "M6,9 L12,15 L18,9",
         ["statistics"] = "M4,20 L4,11 M12,20 L12,4 M20,20 L20,14",
         ["adjustments"] = "M3,5 H8 M12,5 H21 M3,12 H14 M18,12 H21 M3,19 H6 M10,19 H21 M8,3 H12 V7 H8 Z M14,10 H18 V14 H14 Z M6,17 H10 V21 H6 Z",
+        ["volumeLow"] = "M11,5 L5,9 L2,9 L2,15 L5,15 L11,19 Z M15,8 C19,10 19,14 15,16",
         ["volume"] = "M11,5 L5,9 L2,9 L2,15 L5,15 L11,19 Z M15,8 C19,10 19,14 15,16 M18,5 C24,9 24,15 18,19",
         ["muted"] = "M11,5 L5,9 L2,9 L2,15 L5,15 L11,19 Z M16,9 L22,15 M22,9 L16,15",
         ["plus"] = "M12,4 L12,20 M4,12 L20,12",

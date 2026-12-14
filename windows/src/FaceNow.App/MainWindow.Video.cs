@@ -81,8 +81,10 @@ public sealed partial class MainWindow
 
     private void RefreshVideoPanels()
     {
-        localVideoView.ContentMode = PreviewContentMode(Model.LocalVideo?.VideoFormat ?? Model.SelectedFormat);
-        resultVideoView.ContentMode = PreviewContentMode(Model.RemoteVideo?.VideoFormat ?? Model.SelectedFormat);
+        localVideoView.IsMirrored = resultVideoView.IsMirrored = !Model.UsesVideoFile;
+        var fallbackFormat = Model.UsesVideoFile ? Model.LocalVideo?.VideoFormat ?? default : Model.SelectedFormat;
+        localVideoView.ContentMode = PreviewContentMode(Model.LocalVideo?.VideoFormat ?? fallbackFormat);
+        resultVideoView.ContentMode = PreviewContentMode(Model.RemoteVideo?.VideoFormat ?? fallbackFormat);
         localPlaceholder.Text = Model.LocalPlaceholder;
         resultPlaceholder.Text = Model.ResultPlaceholder;
         localStatistics.Visibility = remoteStatistics.Visibility = Model.StatisticsVisible ? Visibility.Visible : Visibility.Collapsed;

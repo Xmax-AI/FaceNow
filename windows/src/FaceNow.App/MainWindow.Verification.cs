@@ -132,6 +132,8 @@ public sealed partial class MainWindow
             await Task.Delay(650);
             if (mode == "--smoke-test-login-layout")
                 await VerifyLoginLayoutAsync();
+            else if (mode == "--smoke-test-local-video")
+                await VerifyLocalVideoFileAsync();
             else if (mode == "--smoke-test-presets")
                 await VerifyReferenceModesAsync();
             else if (mode is "--smoke-test-signout" or "--smoke-test-signout-cached")
@@ -354,6 +356,8 @@ public sealed partial class MainWindow
                         "The generation page opened before RTC connected.");
                 }
                 await UntilAsync(() => localVideoView.PresentedFrameCount >= 10);
+                Check(volumeButton.Visibility == Visibility.Collapsed,
+                    "Camera input must not display the playback volume button.");
                 if (mode == "--smoke-test-camera")
                 {
                     var format = Model.SelectedFormat;

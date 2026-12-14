@@ -14,19 +14,97 @@ using FaceNow.Windows.Studio.Services;
 
 var tests = new (string Name, Func<Task> Run)[]
 {
-    ("Camera model retains the aspect ratio and stays locked during generation", () =>
+    ("Generation starts muted for cameras and at full volume for files, once per session", async () =>
+    {
+        var model = new MainViewModel(new FakeDispatcher(), new FakeThumbnails());
+        const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        foreach (bool file in new[] { false, true, false })
+        {
+            var writes = new List<float>();
+            var volume = new RemotePlaybackVolume(() => Task.FromResult(0f), value =>
+            {
+                writes.Add(value);
+                return Task.CompletedTask;
+            });
+            typeof(MainViewModel).GetProperty(nameof(model.PlaybackVolume), hidden)!.SetValue(model, volume);
+            typeof(MainViewModel).GetField("sessionVideoFile", hidden)!.SetValue(model, file ? "video.mp4" : null);
+            var receive = model.CreateSessionStateHandler();
+            receive(new RealtimeState(RealtimeConnectionState.Ready));
+            receive(new RealtimeState(RealtimeConnectionState.Connecting));
+            Check(writes.Count == 0 && model.AdjustableVolume is null);
+            receive(new RealtimeState(file ? RealtimeConnectionState.Connected : RealtimeConnectionState.Generating));
+            Check(model.Active && writes.SequenceEqual(new[] { file ? 1f : 0f }));
+            Check(model.AdjustableVolume == (file ? volume : null));
+            await volume.SetAsync(37);
+            receive(new RealtimeState(RealtimeConnectionState.Generating));
+            receive(new RealtimeState(RealtimeConnectionState.Connected));
+            receive(new RealtimeState(RealtimeConnectionState.Generating));
+            Check(volume.Percent == 37 && writes.Count == 2 && writes.Last() == .37f);
+            await model.StopAsync();
+            Check(model.PlaybackVolume is null && model.AdjustableVolume is null);
+        }
+    }),
+    ("Reading the current volume leaves it unchanged and fast slider changes coalesce", async () =>
+    {
+        float sdk = .655f;
+        var writes = new List<float>();
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var volume = new RemotePlaybackVolume(() => Task.FromResult(sdk), async value =>
+        {
+            writes.Add(value);
+            if (writes.Count == 1)
+                await first.Task;
+            sdk = value;
+        });
+        await volume.RefreshAsync();
+        Check(volume.Percent == 66 && writes.Count == 0 && sdk == .655f);
+        sdk = 1;
+        await volume.RefreshAsync();
+        Check(volume.Percent == 100 && writes.Count == 0);
+        var drag = volume.SetAsync(72);
+        await volume.SetAsync(41);
+        await volume.SetAsync(0);
+        await volume.RefreshAsync();
+        Check(volume.Percent == 0 && writes.SequenceEqual(new[] { .72f }));
+        first.SetResult();
+        await drag;
+        Check(sdk == 0 && writes.SequenceEqual(new[] { .72f, 0f }));
+        await volume.SetAsync(100);
+        Check(sdk == 1 && volume.Percent == 100);
+    }),
+    ("A late volume read cannot overwrite a drag and a rejected change restores the last level", async () =>
+    {
+        var read = new TaskCompletionSource<float>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var volume = new RemotePlaybackVolume(() => read.Task, value =>
+            value == 0 ? Task.FromException(new IOException("Rejected volume")) : Task.CompletedTask);
+        var loading = volume.RefreshAsync();
+        await volume.SetAsync(35);
+        read.SetResult(1);
+        await loading;
+        Check(volume.Percent == 35);
+        try
+        {
+            await volume.SetAsync(0);
+            throw new Exception("Expected the volume update to fail.");
+        }
+        catch (IOException)
+        {
+            Check(volume.Percent == 35);
+        }
+    }),
+    ("Camera defaults to X2.2, retains the aspect ratio and stays locked during generation", () =>
     {
         var model = new MainViewModel(new FakeDispatcher(), new FakeThumbnails());
         model.ConfigurePreview(false);
-        Check(model.SelectedModel == RealtimeModel.X2_1 && model.SelectedFormat == new RealtimeVideoFormat(1920, 1080));
+        Check(model.SelectedModel == RealtimeModel.X2_2 && model.SelectedFormat == new RealtimeVideoFormat(1920, 1080));
         model.SelectedFormat = new RealtimeVideoFormat(1152, 1536);
-        model.SelectModel(RealtimeModel.X2_1Flash);
+        model.SelectModel(RealtimeModel.X2_2Flash);
         Check(model.SelectedFormat == new RealtimeVideoFormat(768, 1024));
         model.ConfigurePreview(true);
-        model.SelectModel(RealtimeModel.X2_1);
-        Check(model.SelectedModel == RealtimeModel.X2_1Flash && model.SelectedFormat == new RealtimeVideoFormat(768, 1024));
+        model.SelectModel(RealtimeModel.X2_2);
+        Check(model.SelectedModel == RealtimeModel.X2_2Flash && model.SelectedFormat == new RealtimeVideoFormat(768, 1024));
         model.ConfigurePreview(false);
-        model.SelectModel(RealtimeModel.X2_1);
+        model.SelectModel(RealtimeModel.X2_2);
         Check(model.SelectedFormat == new RealtimeVideoFormat(1152, 1536));
         return Task.CompletedTask;
     }),

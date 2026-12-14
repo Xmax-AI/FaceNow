@@ -65,9 +65,10 @@ public sealed partial class MainWindow
         homeControls.VerticalAlignment = sessionControls.VerticalAlignment = VerticalAlignment.Top;
         header.Children.Add(homeControls);
         header.Children.Add(sessionControls);
-        foreach (var element in new UIElement[] { statisticsButton, elapsed, stopButton })
+        foreach (var element in new UIElement[] { statisticsButton, volumeButton, elapsed, stopButton })
             sessionControls.Children.Add(element);
         BindMicrophones();
+        BindPlaybackVolume();
         homeVirtualCamera.Click += (_, _) => OpenVirtualCameraSettings(homeVirtualCamera);
         AutomationProperties.SetName(cameraButton, AppText.Get("Select Camera"));
         AutomationProperties.SetName(keyButton, AppText.Get("API Key"));
@@ -120,7 +121,17 @@ public sealed partial class MainWindow
         Theme.Bind(startShadow, UIElement.OpacityProperty, nameof(StartButton.Opacity), StartButton);
         startHost.Children.Add(startShadow);
         startHost.Children.Add(StartButton);
-        actions.Children.Add(startHost);
+        string videoFileLabel = AppText.Get("Video file");
+        AutomationProperties.SetName(videoFileButton, videoFileLabel);
+        ToolTipService.SetToolTip(videoFileButton, videoFileLabel);
+        videoFileButton.Click += async (_, _) => await ChooseVideoFileAsync();
+        actions.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Children = { startHost, videoFileButton }
+        });
         var inputPickers = new StackPanel
         {
             Orientation = Orientation.Horizontal,

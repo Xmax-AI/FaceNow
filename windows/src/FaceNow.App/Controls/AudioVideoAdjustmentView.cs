@@ -9,7 +9,6 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Windows.System;
 
@@ -20,30 +19,6 @@ internal sealed class AudioVideoAdjustmentView : UserControl
     internal const string Title = "Audio & Video";
     private const int OffsetLimit = MeetingOutputTiming.OffsetLimit;
     private static readonly FontFamily SystemFont = new("Segoe UI");
-    // Keep the native Slider parts so pointer, keyboard, and automation use the same range.
-    private static readonly ControlTemplate OffsetSliderTemplate = (ControlTemplate)XamlReader.Load("""
-        <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Slider">
-            <Grid x:Name="SliderContainer" Background="Transparent">
-                <Grid x:Name="HorizontalTemplate">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Rectangle Grid.ColumnSpan="3" Height="6" RadiusX="3" RadiusY="3" Fill="{TemplateBinding Background}" />
-                    <Rectangle x:Name="HorizontalDecreaseRect" Height="6" RadiusX="3" RadiusY="3" Fill="{TemplateBinding Foreground}" />
-                    <Thumb x:Name="HorizontalThumb" Grid.Column="1" Width="18" Height="18" AutomationProperties.AccessibilityView="Raw">
-                        <Thumb.Template>
-                            <ControlTemplate TargetType="Thumb">
-                                <Ellipse Fill="White" Stroke="#2F46E2" StrokeThickness="1.5" />
-                            </ControlTemplate>
-                        </Thumb.Template>
-                    </Thumb>
-                </Grid>
-            </Grid>
-        </ControlTemplate>
-        """);
     private readonly Button closeButton;
 
     internal AudioVideoAdjustmentView(
@@ -107,20 +82,8 @@ internal sealed class AudioVideoAdjustmentView : UserControl
         var manualHint = Label("Fine-tune the automatic synchronization", secondary: true);
         manualHint.Margin = new(0, 6, 0, 0);
         content.Children.Add(manualHint);
-        var slider = new Slider
-        {
-            Template = OffsetSliderTemplate,
-            Minimum = -OffsetLimit,
-            Maximum = OffsetLimit,
-            StepFrequency = 1,
-            LargeChange = 100,
-            Height = 26,
-            MinHeight = 0,
-            Margin = new(0, 20, 0, 0),
-            IsThumbToolTipEnabled = false,
-            Background = Theme.Brush("#D6D9E2"),
-            Foreground = Theme.Brush("#2F46E2")
-        };
+        var slider = AudioSlider.Create(-OffsetLimit, OffsetLimit, 100);
+        slider.Margin = new(0, 20, 0, 0);
         AutomationProperties.SetName(slider, AppText.Get("Manual Sync Offset"));
         content.Children.Add(slider);
 

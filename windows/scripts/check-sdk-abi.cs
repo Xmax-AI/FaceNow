@@ -18,6 +18,10 @@ try
         throw new InvalidOperationException($"Cannot load {dll} and its dependencies (Win32 {Marshal.GetLastPInvokeError()}).");
     if (!NativeLibrary.TryGetExport(module, "xmax_realtime_create_local_camera_stream_with_options", out _))
         throw new InvalidOperationException("The SDK runtime does not support camera rotation. Rebuild with the matching released Xmax SDK packages.");
+    if (!NativeLibrary.TryGetExport(module, "xmax_realtime_update_camera_ratio", out _))
+        throw new InvalidOperationException("The SDK runtime does not support model-specific camera ratios. Rebuild with the matching released Xmax SDK packages.");
+    if (!NativeLibrary.TryGetExport(module, "xmax_realtime_create_local_video_stream", out _))
+        throw new InvalidOperationException("The SDK runtime does not support local video files. Rebuild with the matching released Xmax SDK packages.");
     NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, (name, _, _) => name == "XmaxSDK.dll" ? module : 0);
     var config = new ClientConfig { Size = (uint)Marshal.SizeOf<ClientConfig>(), Abi = abi };
     int result = Native.Create(in config, out nint client);

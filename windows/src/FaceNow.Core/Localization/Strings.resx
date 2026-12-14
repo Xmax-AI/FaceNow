@@ -4762,4 +4762,28 @@ Generation is disabled</comment>
     <value>Reference image upload was rejected.</value>
     <comment>Reference image upload was rejected.</comment>
   </data>
+  <data xml:space="preserve" name="Text_74D5E1A5ADCA3103">
+    <value>Video file</value>
+    <comment>Video file</comment>
+  </data>
+  <data xml:space="preserve" name="Text_55FCB0EBB5DB7781">
+    <value>Preparing video file…</value>
+    <comment>Preparing video file…</comment>
+  </data>
+  <data xml:space="preserve" name="Text_27618E2B7C45C492">
+    <value>Video file ready · local preview</value>
+    <comment>Video file ready · local preview</comment>
+  </data>
+  <data xml:space="preserve" name="Text_55B6F26F3EA7DAF7">
+    <value>Unable to determine the video file dimensions.</value>
+    <comment>Unable to determine the video file dimensions.</comment>
+  </data>
+  <data xml:space="preserve" name="Text_2DAFA2E8E8EFB5D8">
+    <value>Monitoring Volume</value>
+    <comment>Monitoring Volume</comment>
+  </data>
+  <data xml:space="preserve" name="Text_F463364DDDABC9D9">
+    <value>Only affects local playback. Virtual microphone output is unchanged.</value>
+    <comment>Only affects local playback. Virtual microphone output is unchanged.</comment>
+  </data>
 </root>

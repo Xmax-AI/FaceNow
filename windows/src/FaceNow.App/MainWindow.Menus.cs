@@ -5,6 +5,7 @@
 
 // Adapted from XmaxSDK XLab WinUI (MIT); see THIRD_PARTY.md and licenses/XmaxSDK-MIT.txt.
 using System.ComponentModel;
+using System.IO;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -22,8 +23,19 @@ namespace FaceNow.App;
 
 public sealed partial class MainWindow
 {
+    // Filter by container here. The SDK checks the actual video and audio tracks.
+    private static readonly string[] VideoFileExtensions =
+    [
+        ".mp4", ".m4v", ".mp4v", ".mpv4", ".mov", ".qt", ".f4v", ".lrv",
+        ".mkv", ".webm", ".avi", ".divx", ".wmv", ".asf",
+        ".3gp", ".3gpp", ".3g2", ".3gp2", ".3gpp2",
+        ".mpg", ".mpeg", ".mpe", ".m2p", ".vob", ".mod",
+        ".ts", ".m2t", ".mts", ".m2ts", ".tod"
+    ];
+
     private readonly List<Popup> popups = [];
     private TextBox? apiKeyInput;
+    private bool videoFilePickerOpen;
     private Action<string>? setKeyInput;
 
     internal Popup? KeyPopup { get; private set; }
@@ -36,7 +48,8 @@ public sealed partial class MainWindow
         bool? above = false,
         double cornerRadius = 12,
         string background = "#FFFFFF",
-        string border = "#E5E7EB"
+        string border = "#E5E7EB",
+        bool centerOnTarget = false
     )
     {
         ClosePopups();
@@ -57,7 +70,9 @@ public sealed partial class MainWindow
             IsLightDismissEnabled = true,
             XamlRoot = root.XamlRoot
         };
-        var anchor = target.TransformToVisual(root).TransformPoint(new Point(target.ActualWidth - width, 0));
+        double horizontalOffset = target.ActualWidth - width;
+        var anchor = target.TransformToVisual(root).TransformPoint(new Point(
+            centerOnTarget ? horizontalOffset / 2 : horizontalOffset, 0));
         double below = anchor.Y + target.ActualHeight + 8;
         double height = surface.DesiredSize.Height;
         bool placeAbove = above ?? (below + height > root.ActualHeight - 8);
@@ -144,7 +159,7 @@ public sealed partial class MainWindow
 
     private static string ModelName(
         RealtimeModel model
-    ) => model == RealtimeModel.X2_1Flash ? "X2.1 Flash" : "X2.1";
+    ) => model.DisplayName.Replace('-', ' ');
 
     private void OpenModels()
     {
@@ -299,10 +314,46 @@ public sealed partial class MainWindow
         return false;
     }
 
-    private async Task<string?> PickReferencePathAsync()
+    private async Task ChooseVideoFileAsync()
     {
-        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
-        foreach (string extension in new[] { ".jpg", ".jpeg", ".png", ".webp", ".bmp" })
+        if (!videoFileButton.IsEnabled)
+            return;
+        videoFilePickerOpen = true;
+        videoFileButton.IsEnabled = false;
+        try
+        {
+            string? path = await PickLocalFileAsync(PickerLocationId.VideosLibrary, VideoFileExtensions);
+            if (!string.IsNullOrEmpty(path) && !closing && accountRepository?.HasVerifiedSession != false)
+            {
+                string fileName = Path.GetFileName(path);
+                ToolTipService.SetToolTip(videoFileButton, fileName);
+                AutomationProperties.SetItemStatus(videoFileButton, fileName);
+                await Model.StartVideoFileAsync(path);
+            }
+        }
+        catch (Exception error)
+        {
+            if (!closing)
+                Model.ReportError(error);
+        }
+        finally
+        {
+            videoFilePickerOpen = false;
+            if (!closing)
+                videoFileButton.IsEnabled = StartButton.IsEnabled && !Model.IsPreview;
+        }
+    }
+
+    private Task<string?> PickReferencePathAsync() =>
+        PickLocalFileAsync(PickerLocationId.PicturesLibrary, ".jpg", ".jpeg", ".png", ".webp", ".bmp");
+
+    private async Task<string?> PickLocalFileAsync(
+        PickerLocationId startLocation,
+        params string[] extensions
+    )
+    {
+        var picker = new FileOpenPicker { SuggestedStartLocation = startLocation };
+        foreach (string extension in extensions)
             picker.FileTypeFilter.Add(extension);
         WinRT.Interop.InitializeWithWindow.Initialize(
             picker,

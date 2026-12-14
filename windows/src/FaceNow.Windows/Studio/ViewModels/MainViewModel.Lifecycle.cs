@@ -40,6 +40,8 @@ internal sealed partial class MainViewModel
         };
     }
 
+    private string PreparingInputStatus => UsesVideoFile ? "Preparing video file…" : "正在准备摄像头…";
+
     private void ReceiveState(
         RealtimeState snapshot
     )
@@ -61,19 +63,36 @@ internal sealed partial class MainViewModel
         if (State is RealtimeConnectionState.Idle or RealtimeConnectionState.Disconnecting)
             RemoteVideo = null;
         CameraDiagnostics.Write($"RTC state={State}");
-        if (!Active && State is RealtimeConnectionState.Connected or RealtimeConnectionState.Generating)
+        if (State is RealtimeConnectionState.Connected or RealtimeConnectionState.Generating)
+        {
+            if (PlaybackVolume is { } volume)
+                _ = BeginPlaybackAsync(volume);
             Active = true;
+        }
         if (State == RealtimeConnectionState.Generating)
             BeginElapsed();
         Status = State switch
         {
-            RealtimeConnectionState.Preparing => "正在准备摄像头…",
-            RealtimeConnectionState.Ready => "摄像头已就绪 · 本地预览中",
+            RealtimeConnectionState.Preparing => PreparingInputStatus,
+            RealtimeConnectionState.Ready => UsesVideoFile ? "Video file ready · local preview" : "摄像头已就绪 · 本地预览中",
             RealtimeConnectionState.Connecting => "正在连接服务…",
             RealtimeConnectionState.Connected => "正在等待首张结果帧…",
             RealtimeConnectionState.Generating => "实时生成中",
             _ => AppText.Format("Status: {0}", AppText.Get(State.ToString()))
         };
+    }
+
+    private async Task BeginPlaybackAsync(RemotePlaybackVolume volume)
+    {
+        try
+        {
+            await volume.BeginGenerationAsync(UsesVideoFile);
+        }
+        catch (Exception error)
+        {
+            if (volume == PlaybackVolume)
+                ReportError(error);
+        }
     }
 
     private static bool IsCreditFailure(
@@ -159,6 +178,7 @@ internal sealed partial class MainViewModel
         ++intent;
         var previous = session;
         session = null;
+        PlaybackVolume = null;
         localStream = null;
         var previousPump = cameraPump;
         cameraPump = null;
@@ -265,6 +285,7 @@ internal sealed partial class MainViewModel
             cancellation?.Dispose();
             LocalVideo = RemoteVideo = null;
             sessionKey = sessionCamera = "";
+            sessionVideoFile = null;
             foreach (var row in TimingRows.Concat(UplinkRows).Concat(UplinkNetworkRows).Concat(DownlinkRows).Concat(DownlinkNetworkRows))
                 row.Value = "—";
             Metrics = "等待视频统计";

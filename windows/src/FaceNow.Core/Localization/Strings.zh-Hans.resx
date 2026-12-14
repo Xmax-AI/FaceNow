@@ -4765,4 +4765,28 @@ Generation is disabled</comment>
     <value>参考图上传被拒绝。</value>
     <comment>Reference image upload was rejected.</comment>
   </data>
+  <data xml:space="preserve" name="Text_74D5E1A5ADCA3103">
+    <value>视频文件</value>
+    <comment>Video file</comment>
+  </data>
+  <data xml:space="preserve" name="Text_55FCB0EBB5DB7781">
+    <value>正在准备视频文件…</value>
+    <comment>Preparing video file…</comment>
+  </data>
+  <data xml:space="preserve" name="Text_27618E2B7C45C492">
+    <value>视频文件已就绪 · 本地预览中</value>
+    <comment>Video file ready · local preview</comment>
+  </data>
+  <data xml:space="preserve" name="Text_55B6F26F3EA7DAF7">
+    <value>无法读取视频文件的画面尺寸。</value>
+    <comment>Unable to determine the video file dimensions.</comment>
+  </data>
+  <data xml:space="preserve" name="Text_2DAFA2E8E8EFB5D8">
+    <value>监听音量</value>
+    <comment>Monitoring Volume</comment>
+  </data>
+  <data xml:space="preserve" name="Text_F463364DDDABC9D9">
+    <value>仅调节本机播放音量，不影响虚拟麦克风输出。</value>
+    <comment>Only affects local playback. Virtual microphone output is unchanged.</comment>
+  </data>
 </root>

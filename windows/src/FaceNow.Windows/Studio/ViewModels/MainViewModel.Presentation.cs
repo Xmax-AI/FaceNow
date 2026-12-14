@@ -123,7 +123,17 @@ internal sealed partial class MainViewModel
         Changed(nameof(LocalTitle));
     }
 
-    public async Task StartLandingAsync()
+    public Task StartLandingAsync() => StartLandingAsync(null);
+
+    internal Task StartVideoFileAsync(
+        string path
+    ) => CanChooseHomeReference && !IsPreview
+        ? GuardAsync(() => StartLandingAsync(path))
+        : Task.CompletedTask;
+
+    private async Task StartLandingAsync(
+        string? videoFile
+    )
     {
         if (IsClosing || Active || homeReferenceUpload is not null)
             return;
@@ -139,7 +149,7 @@ internal sealed partial class MainViewModel
             RequireKey();
             return;
         }
-        if (SelectedCamera is null)
+        if (videoFile is null && SelectedCamera is null)
         {
             RequireCamera();
             return;
@@ -153,7 +163,7 @@ internal sealed partial class MainViewModel
         FaceRestoration = selected.Mode == "clothx";
         try
         {
-            await GenerateAsync();
+            await GenerateAsync(videoFile);
         }
         finally
         {
