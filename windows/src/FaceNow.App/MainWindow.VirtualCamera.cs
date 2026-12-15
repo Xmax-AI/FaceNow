@@ -134,7 +134,9 @@ public sealed partial class MainWindow
             previousCanInstall = canInstall;
             displayedMicrophone = microphone;
             host.Children.Clear();
-            host.Children.Add(BuildVirtualDevicesPanel(status, canInstall, anchor, microphone));
+            host.Children.Add(BuildVirtualDevicesPanel(
+                status, canInstall, anchor, OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000), microphone
+            ));
         };
         refreshCameraUsage();
         virtualCameraPopup = OpenPopup(anchor, host, 400, 0);
@@ -146,6 +148,7 @@ public sealed partial class MainWindow
         CameraOutputStatus status,
         bool canInstall,
         FrameworkElement anchor,
+        bool supportsCameraSettings,
         VirtualMicrophoneState microphoneStatus = VirtualMicrophoneState.NotInstalled
     )
     {
@@ -169,11 +172,7 @@ public sealed partial class MainWindow
             cameraSetup = DeviceLink("Set Up", async () =>
             {
                 if (usage.Ready)
-                {
-                    ClosePopups();
-                    if (!Model.IsPreview)
-                        OpenLink("ms-settings:camera");
-                }
+                    await ShowEnabledCameraSettingsAsync(supportsCameraSettings, usage);
                 else if (cameraSetupPreview)
                     await SimulateCameraSetupAsync(anchor);
                 else
@@ -208,6 +207,34 @@ public sealed partial class MainWindow
             microphoneUsage.Color, statusWidth, setupWidth, microphoneSetup);
         panel.Children.Add(microphone);
         return panel;
+    }
+
+    private async Task ShowEnabledCameraSettingsAsync(
+        bool supportsCameraSettings,
+        CameraUsage usage
+    )
+    {
+        // The camera management page is available starting with Windows 11.
+        if (supportsCameraSettings)
+        {
+            ClosePopups();
+            if (!Model.IsPreview)
+                OpenLink("ms-settings:camera");
+            return;
+        }
+
+        string description = string.Join("\n\n",
+            AppText.Format("In your meeting or streaming app, select “{0}” as the camera.", AppText.Get("FaceNow Virtual Camera")),
+            AppText.Get("If you can’t use the camera, check that Windows allows desktop apps to access it.")
+        );
+        bool openPrivacy = false;
+        var dialog = CreateVirtualDeviceDialog("Virtual Camera", description,
+        [
+            new("Camera Privacy Settings", "camera_privacy_settings", () => openPrivacy = true),
+            new("Close", "camera_close")
+        ], (usage.Title, usage.Color));
+        if (await ShowVirtualDeviceDialogAsync(dialog) && openPrivacy)
+            OpenLink("ms-settings:privacy-webcam");
     }
 
     private static double DeviceTextWidth(

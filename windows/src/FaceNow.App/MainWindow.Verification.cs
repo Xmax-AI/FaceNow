@@ -179,7 +179,11 @@ public sealed partial class MainWindow
             else if (mode == "--smoke-test-camera-setup")
                 await VerifyCameraSetupPreviewAsync();
             else if (mode == "--smoke-test-virtual-devices")
+            {
+                await VerifyCameraUsageAsync();
+                await VerifyEnabledCameraSettingsAsync();
                 await VerifyVirtualMicrophoneSetupAsync();
+            }
             else if (mode == "--smoke-test-ui")
             {
                 Check(

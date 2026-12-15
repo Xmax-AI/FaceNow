@@ -16,6 +16,7 @@
 #include "../CameraSource/FramePipe.h"
 #include "../Identity.h"
 #include "../CameraPlaceholder.h"
+#include "VideoFormat.h"
 
 namespace {
 #ifdef FACENOW_DIRECTSHOW_PROTOTYPE
@@ -28,45 +29,28 @@ constexpr auto FilterId = DirectShowId;
 constexpr auto& FilterName = CameraName;
 constexpr UINT DefaultWidth = 1920, DefaultHeight = 1080;
 #endif
-constexpr REFERENCE_TIME TicksPerSecond = 10'000'000;
-constexpr REFERENCE_TIME FastestInterval = TicksPerSecond / 30;
-constexpr REFERENCE_TIME SlowestInterval = TicksPerSecond;
-
-DWORD BitRate(DWORD bytes, REFERENCE_TIME interval) {
-    return static_cast<DWORD>(static_cast<uint64_t>(bytes) * 8 * TicksPerSecond / interval);
-}
+using namespace FaceNowDirectShow;
 
 class CameraPin final : public CSourceStream, public IAMStreamConfig, public IKsPropertySet {
     std::wstring endpoint;
-    UINT width = DefaultWidth, height = DefaultHeight;
+    Capabilities capabilities{{DefaultWidth, DefaultHeight}};
+    std::optional<Format> selected;
+    Format connected{{DefaultWidth, DefaultHeight}};
+    std::vector<BYTE> bgra;
     bool negotiating = false;
     std::optional<FramePipe> frames;
     FaceNowFrames::WaitingCanvas waiting;
     ULONGLONG startedAt = 0;
-    REFERENCE_TIME preferredInterval = FastestInterval;
-    REFERENCE_TIME connectedInterval = FastestInterval;
-    bool intervalSelected = false;
     REFERENCE_TIME nextSample = 0;
 
-    LONG Pitch() const { return static_cast<LONG>(width * 4); }
-    LONG ImageBytes() const { return Pitch() * static_cast<LONG>(height); }
-
-    HRESULT ValidateFormat(const CMediaType* type) const {
-        if (type->majortype != MEDIATYPE_Video || type->subtype != MEDIASUBTYPE_RGB32 ||
-            type->formattype != FORMAT_VideoInfo || type->cbFormat < sizeof(VIDEOINFOHEADER) || !type->pbFormat)
-            return VFW_E_TYPE_NOT_ACCEPTED;
-        const auto& format = *reinterpret_cast<const VIDEOINFOHEADER*>(type->pbFormat);
-        const auto& bitmap = format.bmiHeader;
-        REFERENCE_TIME interval = format.AvgTimePerFrame;
-        return bitmap.biWidth == static_cast<LONG>(width) && bitmap.biHeight == static_cast<LONG>(height) && bitmap.biPlanes == 1 &&
-            bitmap.biBitCount == 32 && bitmap.biCompression == BI_RGB &&
-            (interval == 0 || (interval >= FastestInterval && interval <= SlowestInterval)) ? S_OK : VFW_E_TYPE_NOT_ACCEPTED;
+    Format Current() {
+        return IsConnected() ? connected : selected.value_or(capabilities.At(0));
     }
 
     HRESULT RefreshFormat() {
 #ifndef FACENOW_DIRECTSHOW_PROTOTYPE
         // Connected pins keep the format their downstream buffers were allocated for.
-        if (IsConnected() || negotiating) return S_OK;
+        if (IsConnected() || negotiating || selected) return S_OK;
         UINT nextWidth = DefaultWidth, nextHeight = DefaultHeight;
         try {
             FramePipe configuration;
@@ -75,9 +59,8 @@ class CameraPin final : public CSourceStream, public IAMStreamConfig, public IKs
             if (!configuration.TryReadFormat(nextWidth, nextHeight, &publisherMissing) && !publisherMissing)
                 return S_OK;
         } catch (const std::bad_alloc&) { return E_OUTOFMEMORY; }
-        if (width != nextWidth || height != nextHeight) {
-            width = nextWidth;
-            height = nextHeight;
+        if (!(capabilities.Native() == Size{nextWidth, nextHeight})) {
+            capabilities.Reset({nextWidth, nextHeight});
             IncrementTypeVersion();
         }
 #endif
@@ -106,46 +89,36 @@ public:
         return CSourceStream::NonDelegatingQueryInterface(iid, object);
     }
 
-    HRESULT GetMediaType(CMediaType* type) override {
-        *type = CMediaType{};
-        auto format = reinterpret_cast<VIDEOINFOHEADER*>(type->AllocFormatBuffer(sizeof(VIDEOINFOHEADER)));
-        if (!format) return E_OUTOFMEMORY;
-        *format = {};
-        format->AvgTimePerFrame = IsConnected() ? connectedInterval : preferredInterval;
-        format->dwBitRate = BitRate(ImageBytes(), format->AvgTimePerFrame);
-        auto& bitmap = format->bmiHeader;
-        bitmap.biSize = sizeof(BITMAPINFOHEADER);
-        bitmap.biWidth = static_cast<LONG>(width);
-        bitmap.biHeight = static_cast<LONG>(height);
-        bitmap.biPlanes = 1;
-        bitmap.biBitCount = 32;
-        bitmap.biCompression = BI_RGB;
-        bitmap.biSizeImage = ImageBytes();
-        type->SetType(&MEDIATYPE_Video);
-        type->SetSubtype(&MEDIASUBTYPE_RGB32);
-        type->SetFormatType(&FORMAT_VideoInfo);
-        type->SetSampleSize(ImageBytes());
-        return S_OK;
+    HRESULT GetMediaType(int index, CMediaType* type) override {
+        CAutoLock lock(m_pLock);
+        if (index < 0) return E_INVALIDARG;
+        if (selected) return index == 0 ? selected->Write(type) : VFW_S_NO_MORE_ITEMS;
+        if (index >= capabilities.Count()) return VFW_S_NO_MORE_ITEMS;
+        return capabilities.At(index).Write(type);
     }
 
     HRESULT CheckMediaType(const CMediaType* type) override {
         CAutoLock lock(m_pLock);
-        HRESULT result = ValidateFormat(type);
-        if (FAILED(result)) return result;
-        auto interval = reinterpret_cast<const VIDEOINFOHEADER*>(type->pbFormat)->AvgTimePerFrame;
-        return intervalSelected && interval && interval != preferredInterval ? VFW_E_TYPE_NOT_ACCEPTED : S_OK;
+        Format candidate{};
+        if (!capabilities.Read(*type, candidate)) return VFW_E_TYPE_NOT_ACCEPTED;
+        if (selected && !(candidate == *selected)) return VFW_E_TYPE_NOT_ACCEPTED;
+        return S_OK;
     }
 
     HRESULT SetMediaType(const CMediaType* type) override {
-        HRESULT result = CSourceStream::SetMediaType(type);
-        if (FAILED(result)) return result;
+        Format candidate{};
+        if (!capabilities.Read(*type, candidate)) return VFW_E_TYPE_NOT_ACCEPTED;
+        const auto [width, height] = candidate.size;
+        try {
+            bgra.resize(candidate.pixel == Pixel::RGB32 ? 0 : size_t(width) * height * 4);
+        } catch (const std::bad_alloc&) { return E_OUTOFMEMORY; }
 #ifndef FACENOW_DIRECTSHOW_PROTOTYPE
-        result = waiting.Configure(width, height);
-        if (FAILED(result)) return result;
+        HRESULT configured = waiting.Configure(width, height);
+        if (FAILED(configured)) return configured;
 #endif
-        auto interval = reinterpret_cast<const VIDEOINFOHEADER*>(type->pbFormat)->AvgTimePerFrame;
-        connectedInterval = interval ? interval : preferredInterval;
-        return S_OK;
+        HRESULT result = CSourceStream::SetMediaType(type);
+        if (SUCCEEDED(result)) connected = candidate;
+        return result;
     }
 
     STDMETHODIMP Connect(IPin* input, const AM_MEDIA_TYPE* type) override {
@@ -165,11 +138,11 @@ public:
 
     HRESULT DecideBufferSize(IMemAllocator* allocator, ALLOCATOR_PROPERTIES* requested) override {
         requested->cBuffers = std::max<LONG>(requested->cBuffers, 1);
-        requested->cbBuffer = std::max<LONG>(requested->cbBuffer, ImageBytes());
+        requested->cbBuffer = std::max<LONG>(requested->cbBuffer, connected.Bytes());
         ALLOCATOR_PROPERTIES actual{};
         HRESULT result = allocator->SetProperties(requested, &actual);
         if (FAILED(result)) return result;
-        return actual.cbBuffer >= ImageBytes() && actual.cBuffers >= requested->cBuffers ? S_OK : E_FAIL;
+        return actual.cbBuffer >= connected.Bytes() && actual.cBuffers >= requested->cBuffers ? S_OK : E_FAIL;
     }
 
     HRESULT OnThreadCreate() override {
@@ -190,26 +163,32 @@ public:
         BYTE* data = nullptr;
         HRESULT result = sample->GetPointer(&data);
         if (FAILED(result)) return result;
-        if (sample->GetSize() < ImageBytes()) return E_FAIL;
+        if (sample->GetSize() < connected.Bytes()) return E_FAIL;
 
         const auto elapsed = static_cast<REFERENCE_TIME>(GetTickCount64() - startedAt) * 10'000;
         if (elapsed < nextSample) Sleep(static_cast<DWORD>((nextSample - elapsed + 9'999) / 10'000));
         try {
-            // Positive DIB height stores the bottom row first. FramePipe reads top-down BGRA.
-            if (!frames->Draw(data + (height - 1) * Pitch(), ImageBytes(), -Pitch(), width, height)) {
+            const auto [width, height] = connected.size;
+            const bool rgb = connected.pixel == Pixel::RGB32;
+            // Draw RGB directly into the bottom-up DIB. YUV uses a reusable top-down canvas.
+            const LONG stride = static_cast<LONG>(width * 4);
+            auto top = rgb ? data + (height - 1) * stride : bgra.data();
+            const LONG pitch = rgb ? -stride : stride;
+            if (!frames->Draw(top, stride * height, pitch, width, height)) {
 #ifdef FACENOW_DIRECTSHOW_PROTOTYPE
-                std::fill_n(reinterpret_cast<uint32_t*>(data), ImageBytes() / 4, Placeholder);
+                std::fill_n(reinterpret_cast<uint32_t*>(rgb ? data : bgra.data()), width * height, Placeholder);
 #else
-                waiting.Draw(data + (height - 1) * Pitch(), -Pitch());
+                waiting.Draw(top, pitch);
 #endif
             }
+            if (!rgb) ConvertYuv(bgra.data(), data, connected);
         } catch (const std::bad_alloc&) { return E_OUTOFMEMORY; }
 
         auto start = std::max(nextSample, elapsed);
-        nextSample = start + connectedInterval;
+        nextSample = start + connected.interval;
         sample->SetTime(&start, &nextSample);
         sample->SetSyncPoint(TRUE);
-        return sample->SetActualDataLength(ImageBytes());
+        return sample->SetActualDataLength(connected.Bytes());
     }
 
     STDMETHODIMP SetFormat(AM_MEDIA_TYPE* type) override {
@@ -218,19 +197,28 @@ public:
         CAutoLock lock(m_pLock);
         HRESULT result = RefreshFormat();
         if (FAILED(result)) return result;
-        const CMediaType requested(*type, &result);
-        if (FAILED(result)) return result;
-        result = ValidateFormat(&requested);
-        if (FAILED(result)) return result;
-        auto interval = reinterpret_cast<const VIDEOINFOHEADER*>(requested.pbFormat)->AvgTimePerFrame;
-        if (!interval) interval = FastestInterval;
-        if (IsConnected()) return interval == connectedInterval ? S_OK : VFW_E_ALREADY_CONNECTED;
-        intervalSelected = true;
-        if (interval != preferredInterval) {
-            preferredInterval = interval;
+        Format requested{};
+        if (!capabilities.Read(*type, requested)) return VFW_E_TYPE_NOT_ACCEPTED;
+        const bool unchanged = IsConnected() && requested == connected;
+        if (!unchanged && !IsStopped()) return VFW_E_NOT_STOPPED;
+
+        // ReconnectEx may return success even if the receiver subsequently rejects
+        // the type and the graph loses its original connection. Require explicit
+        // acceptance before changing either the pin or its advertised format.
+        if (IsConnected() && !unchanged && GetConnected()->QueryAccept(type) != S_OK)
+            return VFW_E_INVALIDMEDIATYPE;
+
+        auto previous = selected;
+        selected = requested;
+        IncrementTypeVersion();
+        if (unchanged || !IsConnected()) return S_OK;
+
+        result = m_pFilter->ReconnectPin(this, type);
+        if (FAILED(result)) {
+            selected = previous;
             IncrementTypeVersion();
         }
-        return S_OK;
+        return result;
     }
 
     STDMETHODIMP GetFormat(AM_MEDIA_TYPE** type) override {
@@ -240,7 +228,7 @@ public:
         HRESULT result = RefreshFormat();
         if (FAILED(result)) return result;
         CMediaType format;
-        result = GetMediaType(&format);
+        result = Current().Write(&format);
         if (FAILED(result)) return result;
         *type = CreateMediaType(&format);
         return *type ? S_OK : E_OUTOFMEMORY;
@@ -248,29 +236,41 @@ public:
 
     STDMETHODIMP GetNumberOfCapabilities(int* count, int* size) override {
         if (!count || !size) return E_POINTER;
-        *count = 1;
+        CAutoLock lock(m_pLock);
+        HRESULT result = RefreshFormat();
+        if (FAILED(result)) return result;
+        *count = capabilities.Count();
         *size = sizeof(VIDEO_STREAM_CONFIG_CAPS);
         return S_OK;
     }
 
-    STDMETHODIMP GetStreamCaps(int index, AM_MEDIA_TYPE** type, BYTE* capabilities) override {
-        if (!type || !capabilities) return E_POINTER;
+    STDMETHODIMP GetStreamCaps(int index, AM_MEDIA_TYPE** type, BYTE* outputCaps) override {
+        if (!type || !outputCaps) return E_POINTER;
         *type = nullptr;
         if (index < 0) return E_INVALIDARG;
-        if (index != 0) return S_FALSE;
-        HRESULT result = GetFormat(type);
+        CAutoLock lock(m_pLock);
+        // Sample the publisher once per enumeration, not on every format queried.
+        if (index == 0) {
+            HRESULT result = RefreshFormat();
+            if (FAILED(result)) return result;
+        }
+        if (index >= capabilities.Count()) return S_FALSE;
+        const auto mode = capabilities.At(index);
+        CMediaType media;
+        HRESULT result = mode.Write(&media);
         if (FAILED(result)) return result;
-        const auto& format = *reinterpret_cast<const VIDEOINFOHEADER*>((*type)->pbFormat);
+        *type = CreateMediaType(&media);
+        if (!*type) return E_OUTOFMEMORY;
         VIDEO_STREAM_CONFIG_CAPS caps{};
         caps.guid = FORMAT_VideoInfo;
         caps.InputSize = caps.MinCroppingSize = caps.MaxCroppingSize = caps.MinOutputSize = caps.MaxOutputSize =
-            {format.bmiHeader.biWidth, format.bmiHeader.biHeight};
+            {static_cast<LONG>(mode.size.width), static_cast<LONG>(mode.size.height)};
         caps.CropGranularityX = caps.CropGranularityY = caps.OutputGranularityX = caps.OutputGranularityY = 1;
         caps.MinFrameInterval = FastestInterval;
         caps.MaxFrameInterval = SlowestInterval;
-        caps.MinBitsPerSecond = static_cast<LONG>(BitRate(format.bmiHeader.biSizeImage, SlowestInterval));
-        caps.MaxBitsPerSecond = static_cast<LONG>(BitRate(format.bmiHeader.biSizeImage, FastestInterval));
-        memcpy(capabilities, &caps, sizeof(caps));
+        caps.MinBitsPerSecond = mode.BitRate(SlowestInterval);
+        caps.MaxBitsPerSecond = mode.BitRate(FastestInterval);
+        memcpy(outputCaps, &caps, sizeof(caps));
         return S_OK;
     }
 
@@ -314,8 +314,11 @@ HRESULT RegisterCaptureCategory(bool install, const wchar_t* cameraName = Filter
     if (FAILED(result)) return result;
     if (!install) return mapper->UnregisterFilter(&CLSID_VideoInputDeviceCategory, nullptr, FilterId);
 
-    REGPINTYPES type{&MEDIATYPE_Video, &MEDIASUBTYPE_RGB32};
-    REGFILTERPINS2 pin{REG_PINFLAG_B_OUTPUT, 1, 1, &type, 0, nullptr, &PIN_CATEGORY_CAPTURE};
+    REGPINTYPES types[] = {
+        {&MEDIATYPE_Video, &MEDIASUBTYPE_RGB32}, {&MEDIATYPE_Video, &MEDIASUBTYPE_NV12},
+        {&MEDIATYPE_Video, &MEDIASUBTYPE_YUY2}
+    };
+    REGFILTERPINS2 pin{REG_PINFLAG_B_OUTPUT, 1, ARRAYSIZE(types), types, 0, nullptr, &PIN_CATEGORY_CAPTURE};
     REGFILTER2 filter{};
     filter.dwVersion = 2;
     filter.dwMerit = MERIT_DO_NOT_USE;

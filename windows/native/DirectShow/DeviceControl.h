@@ -35,11 +35,51 @@ bool DeviceExists(bool* nameCurrent = nullptr, const wchar_t* cameraName = Camer
 
 bool HasRegistration() { return !InstalledSource().empty() || DeviceExists(); }
 
+// Each helper sees the COM registration for its own process architecture.
+// Only the x64 coordinator asks for elevation. The x86 helper inherits that token.
+constexpr DWORD MissingCamera = 2;
+constexpr DWORD StaleCamera = 3;
+
+#ifdef _WIN64
+DWORD RunX86(const wchar_t* action, bool overseas = false) {
+    auto helper = Directory().parent_path() / L"directshow-x86" / L"FaceNow.CameraControl.exe";
+    auto args = L"\"" + helper.wstring() + L"\" " + action;
+    if (overseas) args += L" --overseas";
+    STARTUPINFOW info{};
+    info.cb = sizeof(info);
+    PROCESS_INFORMATION child{};
+    if (!CreateProcessW(helper.c_str(), args.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+            nullptr, helper.parent_path().c_str(), &info, &child))
+        throw Failure{HRESULT_FROM_WIN32(GetLastError()), "start 32-bit camera helper"};
+    CloseHandle(child.hThread);
+    DWORD code = 1;
+    bool finished = WaitForSingleObject(child.hProcess, INFINITE) == WAIT_OBJECT_0 &&
+        GetExitCodeProcess(child.hProcess, &code);
+    CloseHandle(child.hProcess);
+    if (!finished || code == 1 || code > StaleCamera)
+        throw Failure{E_FAIL, "32-bit camera helper failed"};
+    return code;
+}
+#else
+int CheckRegistration(const wchar_t* cameraName) {
+    const auto path = InstalledSource();
+    bool nameCurrent = false;
+    bool exists = DeviceExists(&nameCurrent, cameraName);
+    if (!exists && path.empty()) return MissingCamera;
+    return exists && nameCurrent && IsCurrentSource(path) ? 0 : StaleCamera;
+}
+#endif
+
 void Status(const wchar_t* cameraName) {
     auto path = InstalledSource();
     bool installed = !path.empty() && fs::is_regular_file(path);
     bool nameCurrent = false;
     bool registered = DeviceExists(&nameCurrent, cameraName);
+    bool current = installed && IsCurrentSource(path);
+#ifdef _WIN64
+    if (current && registered)
+        current = RunX86(L"--check-registration", cameraName == OverseasCameraName) == 0;
+#endif
     std::wstring endpoint;
     if (registered) {
         DWORD session = 0;
@@ -48,7 +88,7 @@ void Status(const wchar_t* cameraName) {
         endpoint = DirectShowEndpoint(session);
     }
     std::cout << "{\"installed\":" << (installed ? "true" : "false")
-        << ",\"current\":" << (installed && IsCurrentSource(path) ? "true" : "false")
+        << ",\"current\":" << (current ? "true" : "false")
         << ",\"registered\":" << (registered ? "true" : "false")
         << ",\"nameCurrent\":" << (nameCurrent ? "true" : "false")
         << ",\"symbolicLink\":" << Json(endpoint) << "}\n";
@@ -71,9 +111,14 @@ void Install(bool overseas) {
     auto destination = DeploySource();
     try {
         CallRegistration(destination, overseas ? "DllRegisterServerOverseas" : "DllRegisterServer");
+#ifdef _WIN64
+        if (RunX86(L"--install", overseas) != 0) throw Failure{E_FAIL, "register 32-bit camera"};
+#endif
     } catch (...) {
         if (!previous.empty() && fs::is_regular_file(previous))
             CallRegistration(previous, previousOverseas ? "DllRegisterServerOverseas" : "DllRegisterServer");
+        else
+            CallRegistration(destination, "DllUnregisterServer");
         throw;
     }
     std::cout << "{\"installed\":true}\n";
@@ -87,6 +132,9 @@ void Enable(const wchar_t* cameraName) {
 }
 
 void RemoveInstalledDirectShow() {
+#ifdef _WIN64
+    if (RunX86(L"--remove-elevated") != 0) throw Failure{E_FAIL, "remove 32-bit camera"};
+#endif
     if (!HasRegistration()) return;
     // The packaged DLL can unregister a partial or damaged installation by its fixed class ID.
     CallRegistration(Directory() / SourceFile, "DllUnregisterServer");
@@ -94,7 +142,11 @@ void RemoveInstalledDirectShow() {
 }
 
 void Remove() {
-    if (HasRegistration()) {
+    bool present = HasRegistration();
+#ifdef _WIN64
+    present = present || RunX86(L"--check-registration") != MissingCamera;
+#endif
+    if (present) {
         if (IsUserAnAdmin()) {
             RemoveInstalledDirectShow();
         } else {

@@ -4786,4 +4786,20 @@ Generation is disabled</comment>
     <value>Only affects local playback. Virtual microphone output is unchanged.</value>
     <comment>Only affects local playback. Virtual microphone output is unchanged.</comment>
   </data>
+  <data xml:space="preserve" name="Text_B3F76E36E162A121">
+    <value>FaceNow Virtual Camera</value>
+    <comment>FaceNow Virtual Camera</comment>
+  </data>
+  <data xml:space="preserve" name="Text_35B941B882F0A8D9">
+    <value>In your meeting or streaming app, select “{0}” as the camera.</value>
+    <comment>In your meeting or streaming app, select “{0}” as the camera.</comment>
+  </data>
+  <data xml:space="preserve" name="Text_6288856187CFB0DC">
+    <value>If you can’t use the camera, check that Windows allows desktop apps to access it.</value>
+    <comment>If you can’t use the camera, check that Windows allows desktop apps to access it.</comment>
+  </data>
+  <data xml:space="preserve" name="Text_D2069F6DDC92DA92">
+    <value>Camera Privacy Settings</value>
+    <comment>Camera Privacy Settings</comment>
+  </data>
 </root>

@@ -47,7 +47,7 @@ if ($Slim) {
         Remove-Item (Join-Path $publish $name) -ErrorAction SilentlyContinue
     }
 }
-foreach ($architecture in @('x64','arm64','directshow-x64')) {
+foreach ($architecture in @('x64','arm64','directshow-x64','directshow-x86')) {
     $destination = Join-Path $publish "Camera/$architecture"
     New-Item -ItemType Directory -Force $destination | Out-Null
     Copy-Item "$CameraBuildRoot/$architecture/FaceNow.CameraControl.exe","$CameraBuildRoot/$architecture/FaceNow.CameraSource.dll" $destination

@@ -287,7 +287,7 @@ public sealed partial class MainWindow : Window
             if (closing)
                 return;
             closing = true;
-            virtualMicrophoneDialog?.Hide();
+            virtualDeviceDialog?.Hide();
             DisposeModal();
             ClosePopups();
             root.IsHitTestVisible = false;

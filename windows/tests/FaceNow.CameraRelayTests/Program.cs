@@ -21,10 +21,11 @@ string mode = args.Length >= 2 ? args[1] : "--offline";
 bool registered = mode == "--registered";
 bool captureAlias = mode == "--registered-capture";
 bool prototype = mode == "--directshow-prototype";
-bool directShow = prototype || mode == "--directshow";
-if (args.Length is not (1 or 2 or 4) || mode is not ("--offline" or "--offline-late-link" or "--registered" or "--registered-capture" or "--directshow-prototype" or "--directshow") ||
+bool localDirectShow = mode == "--directshow-local";
+bool directShow = localDirectShow || prototype || mode == "--directshow";
+if (args.Length is not (1 or 2 or 4) || mode is not ("--offline" or "--offline-late-link" or "--registered" or "--registered-capture" or "--directshow-prototype" or "--directshow" or "--directshow-local") ||
     (prototype && args.Length != 2))
-    throw new ArgumentException("Pass the native build directory (x64 FFmpeg for DirectShow modes), an optional capture mode, and optional width and height.");
+    throw new ArgumentException("Pass the native build directory (x64 FFmpeg for registered DirectShow modes), an optional capture mode, and optional width and height.");
 int width = args.Length == 4 ? int.Parse(args[2]) : 1920;
 int height = args.Length == 4 ? int.Parse(args[3]) : 1080;
 string root = Path.GetFullPath(args[0]);
@@ -67,6 +68,21 @@ Task producer = Task.Run(async () =>
 });
 try
 {
+    if (localDirectShow)
+    {
+        var probe = new ProcessStartInfo(Path.Combine(root, "FaceNow.DirectShowTests.exe"))
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            ArgumentList = { width.ToString(), height.ToString() }
+        };
+        using var reader = Process.Start(probe) ?? throw new Exception("Could not start DirectShow tests.");
+        try { await reader.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(90)); }
+        catch (TimeoutException) { reader.Kill(); throw; }
+        if (reader.ExitCode != 0 || publisher.DeliveredFrames == 0)
+            throw new Exception($"DirectShow probe exited with code {reader.ExitCode}, delivered {publisher.DeliveredFrames} frames.");
+        Console.WriteLine($"PASS DirectShow from {root}, {width}×{height}, {publisher.DeliveredFrames} frames delivered.");
+        return;
+    }
     const int sampleCount = 12;
     int captureWidth = prototype ? 1280 : width;
     int captureHeight = prototype ? 720 : height;

@@ -52,7 +52,11 @@ public sealed class WindowsVirtualCamera : IVirtualCameraOutput
             name is "FaceNow 虚拟摄像头" or "FaceNow Virtual Camera"
         : symbolicLink.Length > 0 && string.Equals(id, symbolicLink, StringComparison.OrdinalIgnoreCase);
 
-    public bool CanInstall => !disposed && !IsBusy && Volatile.Read(ref publisher) is null && supported && File.Exists(helper) && File.Exists(source);
+    private bool ComponentsPresent => File.Exists(helper) && File.Exists(source) &&
+        (!directShow || (File.Exists(Path.Combine(AppContext.BaseDirectory, "Camera", "directshow-x86", "FaceNow.CameraControl.exe")) &&
+            File.Exists(Path.Combine(AppContext.BaseDirectory, "Camera", "directshow-x86", "FaceNow.CameraSource.dll"))));
+
+    public bool CanInstall => !disposed && !IsBusy && Volatile.Read(ref publisher) is null && supported && ComponentsPresent;
 
     public event Action? StatusChanged;
 
@@ -72,7 +76,7 @@ public sealed class WindowsVirtualCamera : IVirtualCameraOutput
                 "The virtual camera requires Windows 10 version 2004 or later (x64), or Windows 11.",
                 CameraRegistrationState.Unsupported
             );
-        else if (!File.Exists(helper) || !File.Exists(source))
+        else if (!ComponentsPresent)
             status = new(
                 CameraOutputState.Unavailable,
                 "Camera components are missing. Install a FaceNow build that includes the virtual camera component.",
@@ -84,7 +88,7 @@ public sealed class WindowsVirtualCamera : IVirtualCameraOutput
 
     public async Task RefreshAsync()
     {
-        if (disposed || !supported || !File.Exists(helper) || !File.Exists(source))
+        if (disposed || !supported || !ComponentsPresent)
         {
             Notify();
             return;

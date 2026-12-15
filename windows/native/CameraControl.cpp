@@ -312,6 +312,9 @@ int wmain(int argc, wchar_t** argv) {
             SetMicrophoneName(argv[2], overseas ? OverseasMicrophoneName : MicrophoneName);
 #ifdef FACENOW_DIRECTSHOW_BACKEND
         else if (command == L"--remove-elevated") RemoveInstalledDirectShow();
+#ifndef _WIN64
+        else if (command == L"--check-registration") result = CheckRegistration(cameraName);
+#endif
 #else
         else if (command == L"--self-test" || command == L"--verify") Verify(command == L"--self-test", argc > 2 ? fs::path(argv[2]) : fs::path());
         // Offline integration test: instantiate only the sibling DLL, with no device registration.

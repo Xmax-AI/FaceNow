@@ -10,7 +10,7 @@ Windows 11 software virtual camera prototype, adapted from Microsoft's MIT Virtu
 Build on Windows with Visual Studio Desktop C++ tools (including ARM64 tools) and Windows SDK 10.0.26100.0:
 
 ```powershell
-./scripts/build-camera.ps1
+./scripts/build-camera.ps1 -Backend MediaFoundation
 ```
 
 Defaults: VS at `C:/dev/VisualStudio2022`, output `C:/dev/FaceNow-camera/{x64,arm64}`.

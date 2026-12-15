@@ -59,8 +59,9 @@ public sealed partial class MainWindow
         await UntilAsync(() => !previewCameraBusy && CameraUsageStatus.Registration == CameraRegistrationState.Registered);
         await UntilAsync(() => virtualCameraPopup?.Child is FrameworkElement { IsLoaded: true });
         Check(
-            !CameraUsageDescendants(virtualCameraPopup!.Child).OfType<Button>().Any(button => AutomationProperties.GetAutomationId(button) == "camera_setup"),
-            "Completed setup still offers an installation button."
+            CameraUsageDescendants(virtualCameraPopup!.Child).OfType<Button>()
+                .Single(button => AutomationProperties.GetAutomationId(button) == "camera_setup").IsEnabled,
+            "The enabled camera must keep its settings action."
         );
         await SaveScreenshotAsync("setup-4-ready", (FrameworkElement)virtualCameraPopup.Child);
         ResetCameraSetupPreview();

@@ -2,9 +2,9 @@
 
 ## Prerequisites
 
-- Windows 11 with Git and PowerShell. Build from a local Windows drive.
+- Windows 10 version 2004 or later (x64), or Windows 11, with Git and PowerShell. Build from a local Windows drive.
 - .NET 10 SDK. The required SDK version is recorded in [global.json](global.json).
-- Visual Studio or Visual Studio Build Tools with **Desktop development with C++**, the x64 MSVC compiler, and Windows SDK 10.0.26100.0.
+- Visual Studio or Visual Studio Build Tools with **Desktop development with C++**, the x64, x86 and ARM64 MSVC compilers, and Windows SDK 10.0.26100.0.
 - Network access to GitHub Releases and NuGet.org.
 
 <br>
@@ -42,6 +42,27 @@ $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudi
 
 <br>
 
+## Build the native camera components
+
+Windows 10 x64 uses DirectShow camera components for both 32-bit and 64-bit capture apps. Windows 11 uses Media Foundation components matching the OS architecture. The FaceNow app itself runs as x64, with x64 emulation on ARM64 Windows 11.
+
+To build all camera components, provide the Microsoft DirectShow BaseClasses source directory with its MIT `LICENSE`:
+
+```powershell
+.\scripts\build-camera.ps1 -Backend All `
+  -VisualStudio $visualStudio `
+  -DirectShowBaseClasses 'C:\dev\baseclasses' `
+  -BuildRoot "$PWD\.build\camera"
+.\scripts\test-directshow.ps1 -CameraBuildRoot "$PWD\.build\camera" -VisualStudio $visualStudio
+.\scripts\test-camera-build-manifest.ps1 -CameraBuildRoot "$PWD\.build\camera"
+```
+
+Use `-Backend DirectShow` or `-Backend MediaFoundation` to rebuild one backend separately. The scripts validate each backend's own sources and compiled files. Changes to shared camera code require both backends to be rebuilt; do not recreate a manifest for stale binaries. The DirectShow tests load the DLLs directly and do not register a system device.
+
+Existing Windows 10 installations that registered only the 64-bit camera need to stop generation, run camera setup again, and restart capture apps after upgrading.
+
+<br>
+
 ## Build FaceNow
 
 Use the same compositor for both editions and a separate build directory for each. Run the command for the edition you want to build.
@@ -52,8 +73,8 @@ Use the same compositor for both editions and a separate build directory for eac
 | Overseas | `Overseas` | `.build\overseas` |
 
 ```powershell
-.\scripts\run.ps1 -Edition Domestic -BuildRoot "$PWD\.build\domestic" -MediaDirectory "$PWD\.build\media" -BuildOnly
-.\scripts\run.ps1 -Edition Overseas -BuildRoot "$PWD\.build\overseas" -MediaDirectory "$PWD\.build\media" -BuildOnly
+.\scripts\run.ps1 -Edition Domestic -BuildRoot "$PWD\.build\domestic" -MediaDirectory "$PWD\.build\media" -CameraBuildRoot "$PWD\.build\camera" -BuildOnly
+.\scripts\run.ps1 -Edition Overseas -BuildRoot "$PWD\.build\overseas" -MediaDirectory "$PWD\.build\media" -CameraBuildRoot "$PWD\.build\camera" -BuildOnly
 ```
 
 Each command builds a Release x64 app and prints the path to `FaceNow.exe`. The virtual camera helpers are built separately. See the [native camera guide](native/README.md).
@@ -81,14 +102,14 @@ check to finish before starting the next one.
 The release scripts build both regional installers and include the published
 SDK runtimes, architecture-matched camera components, and dependency notices.
 Prepare NSIS 3.12, the Visual C++ redistributable DLLs, the compositor, and all
-three native camera builds (`x64`, `arm64`, and `directshow-x64`). The installer
+four native camera builds (`x64`, `arm64`, `directshow-x64`, and `directshow-x86`). The installer
 script prepares Microsoft's WebView2 bootstrapper for machines that need it.
 
 ```powershell
 .\scripts\build-editions.ps1 `
   -BuildRoot 'C:\dev\FaceNow-release-build' `
   -MediaDirectory "$PWD\.build\media" `
-  -CameraBuildRoot 'C:\dev\FaceNow-camera'
+  -CameraBuildRoot "$PWD\.build\camera"
 ```
 
 Use a fresh local `BuildRoot`. The final regional packages and checksums are

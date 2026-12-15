@@ -39,7 +39,8 @@ public sealed partial class MainWindow
                 registration
             ),
                 canInstall,
-                homeVirtualCamera
+                homeVirtualCamera,
+                supportsCameraSettings: true
             );
             var popup = OpenPopup(homeVirtualCamera, panel, 400, 0);
             await UntilAsync(() => panel.IsLoaded);
@@ -83,6 +84,76 @@ public sealed partial class MainWindow
         Check(Model.Session is null, "Camera usage verification created an AI session.");
     }
 
+    private static void VerifyVirtualDeviceHeader(
+        Border card,
+        string device,
+        string expectedStatus
+    )
+    {
+        var elements = CameraUsageDescendants(card).ToArray();
+        var labels = elements.OfType<TextBlock>().ToArray();
+        var title = labels.Single(label => label.Text == AppText.Get(device));
+        var status = labels.Single(label => label.Text == AppText.Get(expectedStatus));
+        var icon = elements.OfType<Image>().Single();
+        Check(!labels.Any(label => label.Text.EndsWith("\n\n" + status.Text, StringComparison.Ordinal)),
+            $"{device} repeats its status in the instructions.");
+        var iconOrigin = icon.TransformToVisual(card).TransformPoint(default);
+        var titleOrigin = title.TransformToVisual(card).TransformPoint(default);
+        var statusOrigin = status.TransformToVisual(card).TransformPoint(default);
+        // Wrapped text can end before its layout boundary.
+        double contentRight = card.ActualWidth - card.Padding.Right - 6;
+        double center = iconOrigin.Y + icon.ActualHeight / 2;
+        Check(!title.IsTextTrimmed && !status.IsTextTrimmed && iconOrigin.X + icon.ActualWidth <= titleOrigin.X &&
+            titleOrigin.X + title.ActualWidth <= statusOrigin.X &&
+            Math.Abs(titleOrigin.Y + title.ActualHeight / 2 - center) <= 1 &&
+            Math.Abs(statusOrigin.Y + status.ActualHeight / 2 - center) <= 1 &&
+            Math.Abs(statusOrigin.X + status.ActualWidth - contentRight) <= 1,
+            $"{device} header misaligned. Trimmed={title.IsTextTrimmed}, icon={iconOrigin}, title={titleOrigin}, " +
+            $"status={statusOrigin}, status right={statusOrigin.X + status.ActualWidth}, content right={contentRight}.");
+    }
+
+    private async Task VerifyEnabledCameraSettingsAsync()
+    {
+        var originalStatus = virtualCameraOutput.Status;
+        string device = ProductProfile.Current.IsOverseas ? "FaceNow Virtual Camera" : "FaceNow 虚拟摄像头";
+        foreach (var action in new[] { "camera_close", "camera_privacy_settings", "windows11" })
+        {
+            var panel = BuildVirtualDevicesPanel(
+                new(CameraOutputState.Stopped, "", CameraRegistrationState.Registered),
+                false, homeVirtualCamera, supportsCameraSettings: action == "windows11"
+            );
+            var popup = OpenPopup(homeVirtualCamera, panel, 400, 0);
+            await UntilAsync(() => panel.IsLoaded);
+            var setup = CameraUsageDescendants(panel).OfType<Button>()
+                .Single(button => AutomationProperties.GetAutomationId(button) == "camera_setup");
+            InvokePreviewButton(setup);
+            await UntilAsync(() => !popup.IsOpen);
+            if (action == "windows11")
+            {
+                Check(virtualDeviceDialog is null, "Windows 11 must keep the system camera settings shortcut.");
+                continue;
+            }
+
+            await UntilAsync(() => virtualDeviceDialog?.Content is Border { IsLoaded: true, ActualWidth: > 0 });
+            var card = (Border)virtualDeviceDialog!.Content;
+            var elements = CameraUsageDescendants(card).ToArray();
+            if (action == "camera_close")
+                await SaveScreenshotAsync("virtual-camera-windows10", card, 2);
+            VerifyVirtualDeviceHeader(card, "Virtual Camera", "Enabled");
+            Check(AutomationProperties.GetName(virtualDeviceDialog) == AppText.Get("Virtual Camera") &&
+                elements.OfType<TextBlock>().Any(label => label.Text.Contains(device)),
+                "The Windows 10 camera guide must identify the regional device.");
+            var buttons = elements.OfType<Button>().ToArray();
+            Check(buttons.Select(AutomationProperties.GetAutomationId).SequenceEqual(new[] { "camera_privacy_settings", "camera_close" }) &&
+                AutomationProperties.GetName(buttons[0]) == (ProductProfile.Current.IsOverseas ? "Camera Privacy Settings" : "摄像头权限设置"),
+                "The camera guide must offer localized privacy and close actions.");
+            InvokePreviewButton(buttons.Single(button => AutomationProperties.GetAutomationId(button) == action));
+            await UntilAsync(() => virtualDeviceDialog is null);
+        }
+        Check(virtualCameraOutput.Status == originalStatus && Model.Session is null,
+            "Viewing the camera guide must not change camera registration or start generation.");
+    }
+
     private async Task VerifyVirtualMicrophoneSetupAsync()
     {
         string preferredName = ProductProfile.Current.IsOverseas
@@ -100,24 +171,27 @@ public sealed partial class MainWindow
             "",
             CameraRegistrationState.Registered
         ),
-            false, homeVirtualCamera, VirtualMicrophoneState.Disabled);
+            false, homeVirtualCamera, true, VirtualMicrophoneState.Disabled);
         var popup = OpenPopup(homeVirtualCamera, panel, 400, 0);
         await UntilAsync(() => panel.IsLoaded);
         await SaveScreenshotAsync("virtual-microphone-popover", (FrameworkElement)popup.Child, 2);
         var setup = CameraUsageDescendants(panel).OfType<Button>()
             .Single(button => AutomationProperties.GetAutomationId(button) == "microphone_setup");
         ((IInvokeProvider)FrameworkElementAutomationPeer.CreatePeerForElement(setup)!.GetPattern(PatternInterface.Invoke)).Invoke();
-        await UntilAsync(() => virtualMicrophoneDialog is { IsLoaded: true });
-        Check(!popup.IsOpen && AutomationProperties.GetName(virtualMicrophoneDialog!) == AppText.Get("Virtual Microphone"),
+        await UntilAsync(() => virtualDeviceDialog is { IsLoaded: true });
+        Check(!popup.IsOpen && AutomationProperties.GetName(virtualDeviceDialog!) == AppText.Get("Virtual Microphone"),
             "The setup action must close the device list and open a microphone dialog.");
-        virtualMicrophoneDialog!.Hide();
-        await UntilAsync(() => virtualMicrophoneDialog is null);
+        virtualDeviceDialog!.Hide();
+        await UntilAsync(() => virtualDeviceDialog is null);
 
-        foreach (var (state, action) in new[]
+        foreach (var (state, status, action) in new[]
         {
-            (VirtualMicrophoneState.NotInstalled, "Install"), (VirtualMicrophoneState.Pending, "Recheck Virtual Microphone"),
-            (VirtualMicrophoneState.Disabled, "Enable"), (VirtualMicrophoneState.Enabled, "Disable"),
-            (VirtualMicrophoneState.Failed, "Recheck Virtual Microphone")
+            (VirtualMicrophoneState.Checking, "Checking", "Recheck Virtual Microphone"),
+            (VirtualMicrophoneState.NotInstalled, "Not Installed", "Install"),
+            (VirtualMicrophoneState.Pending, "Pending", "Recheck Virtual Microphone"),
+            (VirtualMicrophoneState.Disabled, "Disabled", "Enable"),
+            (VirtualMicrophoneState.Enabled, "Enabled", "Disable"),
+            (VirtualMicrophoneState.Failed, "Error", "Recheck Virtual Microphone")
         })
         {
             var dialog = CreateVirtualMicrophoneDialog(state);
@@ -129,12 +203,8 @@ public sealed partial class MainWindow
                 var buttons = CameraUsageDescendants(card).OfType<Button>().ToArray();
                 Check(buttons.Select(AutomationProperties.GetAutomationId).SequenceEqual(new[] { "microphone_primary", "microphone_close", "microphone_sound_settings" }) &&
                     AutomationProperties.GetName(buttons[0]) == AppText.Get(action), "Unexpected microphone setup actions for " + state);
-                if (state is VirtualMicrophoneState.Disabled or VirtualMicrophoneState.NotInstalled)
-                    await SaveScreenshotAsync(
-                        "virtual-microphone-" + state.ToString().ToLowerInvariant(),
-                        card,
-                        2
-                    );
+                await SaveScreenshotAsync("virtual-microphone-" + state.ToString().ToLowerInvariant(), card, 2);
+                VerifyVirtualDeviceHeader(card, "Virtual Microphone", status);
             }
             finally
             {

@@ -4789,4 +4789,20 @@ Generation is disabled</comment>
     <value>仅调节本机播放音量，不影响虚拟麦克风输出。</value>
     <comment>Only affects local playback. Virtual microphone output is unchanged.</comment>
   </data>
+  <data xml:space="preserve" name="Text_B3F76E36E162A121">
+    <value>FaceNow 虚拟摄像头</value>
+    <comment>FaceNow Virtual Camera</comment>
+  </data>
+  <data xml:space="preserve" name="Text_35B941B882F0A8D9">
+    <value>请在会议或直播软件的摄像头列表中选择「{0}」。</value>
+    <comment>In your meeting or streaming app, select “{0}” as the camera.</comment>
+  </data>
+  <data xml:space="preserve" name="Text_6288856187CFB0DC">
+    <value>如果无法使用，请检查 Windows 是否允许桌面应用访问摄像头。</value>
+    <comment>If you can’t use the camera, check that Windows allows desktop apps to access it.</comment>
+  </data>
+  <data xml:space="preserve" name="Text_D2069F6DDC92DA92">
+    <value>摄像头权限设置</value>
+    <comment>Camera Privacy Settings</comment>
+  </data>
 </root>

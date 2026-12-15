@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory = $true)][string]$BaseClasses,
     [string]$BuildRoot = 'C:\dev\FaceNow-directshow-prototype',
     [string]$VisualStudio = 'C:\dev\VisualStudio2022',
+    [ValidateSet('x64','x86')][string]$Architecture = 'x64',
     [switch]$Production
 )
 
@@ -10,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $BaseClasses = (Resolve-Path -LiteralPath $BaseClasses).ProviderPath
 $devcmd = Join-Path $VisualStudio 'Common7/Tools/VsDevCmd.bat'
-if (!(Test-Path -LiteralPath $devcmd)) { throw 'Pass -VisualStudio pointing to Visual Studio with the x64 C++ tools installed.' }
+if (!(Test-Path -LiteralPath $devcmd)) { throw 'Pass -VisualStudio pointing to Visual Studio with the requested C++ tools installed.' }
 if (!(Test-Path -LiteralPath "$BaseClasses/streams.h")) { throw 'Pass -BaseClasses pointing to the DirectShow BaseClasses from Microsoft Windows classic samples.' }
 if ($Production -and !(Test-Path -LiteralPath "$BaseClasses/LICENSE")) { throw 'Copy the Microsoft samples MIT LICENSE into the BaseClasses directory.' }
 
@@ -22,7 +23,7 @@ $dll = if ($Production) { 'FaceNow.CameraSource.dll' } else { 'FaceNow.DirectSho
 $filterFlags = if ($Production) { '' } else { '/DFACENOW_DIRECTSHOW_PROTOTYPE' }
 $objects = Get-ChildItem -LiteralPath $BaseClasses -Filter '*.cpp' -File | ForEach-Object { '"' + $_.BaseName + '.obj"' }
 $commands = @(
-    "@call `"$devcmd`" -no_logo -arch=x64 -host_arch=x64",
+    "@call `"$devcmd`" -no_logo -arch=$Architecture -host_arch=x64",
     '@if errorlevel 1 exit /b 1',
     "@cd /d `"$out`"",
     "cl $flags /I`"$BaseClasses`" /c `"$BaseClasses\*.cpp`"",
@@ -43,4 +44,4 @@ $batch = Join-Path $out 'build.cmd'
 & cmd.exe /c $batch
 if ($LASTEXITCODE -ne 0) { throw 'DirectShow camera build failed.' }
 if ($Production) { Copy-Item -LiteralPath "$BaseClasses/LICENSE" -Destination "$out/LICENSE" -Force }
-Write-Output "Built $dll (DirectShow x64): $out"
+Write-Output "Built $dll (DirectShow $Architecture): $out"

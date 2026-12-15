@@ -19,7 +19,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 if (!(Test-Path $DotNet)) { $DotNet = (Get-Command dotnet -ErrorAction Stop).Source }
 if ($BuildRoot.StartsWith('\\')) { throw 'Use a local Windows build directory.' }
-$cameraArchitectures = @('x64','arm64','directshow-x64') | Where-Object {
+$cameraArchitectures = @('x64','arm64','directshow-x64','directshow-x86') | Where-Object {
     (Test-Path -LiteralPath "$CameraBuildRoot/$_/FaceNow.CameraControl.exe" -PathType Leaf) -and
     (Test-Path -LiteralPath "$CameraBuildRoot/$_/FaceNow.CameraSource.dll" -PathType Leaf)
 }

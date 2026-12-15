@@ -4,7 +4,7 @@
 
 ## 应用内操作
 
-1. 先运行 `scripts/build-camera.ps1`，再用 `scripts/run.ps1` 构建或启动。它把 x64 / ARM64 组件复制到应用目录；控制器根据操作系统架构选择对应 helper。
+1. 需要重建 Windows 11 组件时，先运行 `scripts/build-camera.ps1 -Backend MediaFoundation`，再用 `scripts/run.ps1` 构建或启动。它把 x64 / ARM64 组件复制到应用目录；控制器根据操作系统架构选择对应 helper。
 2. 右上角 Virtual Camera → Install & Enable。安装 helper 通过 Windows UAC 请求管理员权限，部署自身旁边固定名称的 DLL 并注册 COM；主程序保持普通用户运行。
 3. 安装完成后，普通用户 helper 使用 MFCreateVirtualCamera + Start 创建设备，保存实际 symbolic link，并通过设备枚举确认 Registered。
 4. Test Video 从已注册设备读取 10 帧，显示最后一帧；这是系统采集路径，不是 UI 模拟图。生成时输出近期的远端帧，空闲或断流时输出纯色灰底 #F1F3F4。

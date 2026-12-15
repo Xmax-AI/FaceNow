@@ -1,10 +1,23 @@
 # FaceNow DirectShow 虚拟摄像头
 
-Windows 10 2004（build 19041）及更新版本的 x64 系统使用 DirectShow 后端。国内版设备名为 `FaceNow 虚拟摄像头`，海外版为 `FaceNow Virtual Camera`；两版仍共用同一注册身份。在「虚拟设备」中设置摄像头时，管理员 helper 部署 DLL 并注册到 DirectShow 视频输入类别。卸载最后一个版本时，移除这项机器级注册需要管理员权限。
+Windows 10 2004（build 19041）及以上的 x64 系统使用 DirectShow 后端，支持 32 位和 64 位采集客户端。国内版显示为 `FaceNow 虚拟摄像头`，海外版显示为 `FaceNow Virtual Camera`。两版共用同一设备标识，以最近一次设置的名称为准。
 
-设备通过 `FaceNow.DirectShow.<会话 ID>` 读取同一 Windows 会话的生成画面。x64 DirectShow 客户端连接时，使用 FaceNow 当前发布的尺寸，可协商 1 到 30 fps。先启动生成，再在采集应用中打开或重新连接摄像头，可使用所选比例。断流或空闲时显示白底、居中的 FaceNow 图标，与 macOS 商用版一致；图片嵌入 DLL，应用关闭时仍能显示。
+在 FaceNow 的「虚拟设备」中设置摄像头时，x64 安装程序请求一次管理员授权，分别注册 x64 和 x86 组件。旧版只注册了 x64 的用户升级后需要停止生成，重新设置一次虚拟摄像头，再重启采集软件。卸载最后一个版本时需要管理员权限来移除两种注册。
 
-发布前运行 `scripts/build-camera.ps1 -DirectShowBaseClasses C:\dev\baseclasses`。参数目录包含微软 DirectShow BaseClasses 源码和对应的 MIT `LICENSE`。发布脚本将 `directshow-x64` 和许可证一起打包。下面的命令使用 x64 FFmpeg 验证正式设备的尺寸、颜色和画面方向。
+设备从当前 Windows 会话的 `FaceNow.DirectShow.<会话 ID>` 读取画面。连接时优先提供 FaceNow 当前发布的尺寸，空闲时默认 1920×1080。客户端可以选择 RGB32、NV12 或 YUY2，帧率范围为 1 到 30 fps。常用尺寸包括 1920×1080、1280×720、640×480 和多种竖屏、方形尺寸。连接期间保持协商好的尺寸，输入比例不同时等比缩放并居中裁切。停止采集后可以重新协商格式。断流或空闲时显示白底居中的 FaceNow 图标，应用关闭时仍可显示。
+
+## 构建与验证
+
+单独构建 Windows 10 后端需要 Visual Studio 的 x64 和 x86 C++ 工具。BaseClasses 目录需包含微软 DirectShow BaseClasses 源码和对应的 MIT `LICENSE`。发布脚本会校验并打包 `directshow-x64`、`directshow-x86` 和许可证。
+
+下面的命令保留现有的 Win11 组件。正式出包前请按[构建说明](../../README.md)校验两个后端。关闭同一会话中的 FaceNow 视频输出，使用 .NET 10 和以下命令进行离线验证。测试程序直接加载两种位数的 DLL，检查横竖屏测试图的格式协商、实际取帧、颜色、方向和停止状态下的格式切换，无需注册设备。
+
+```powershell
+.\scripts\build-camera.ps1 -Backend DirectShow -DirectShowBaseClasses C:\dev\baseclasses
+.\scripts\test-directshow.ps1 -CameraBuildRoot C:\dev\FaceNow-camera
+```
+
+在 Win10 实机上完成国内版设备注册后，还可使用 x64 FFmpeg 检查系统设备枚举和取帧。
 
 ```powershell
 dotnet run --project .\tests\FaceNow.CameraRelayTests -c Release -- C:\tools\ffmpeg.exe --directshow 1080 1920
